@@ -153,6 +153,17 @@ def cmd_eval_parse(args) -> int:
     return 0
 
 
+def cmd_convert(args) -> int:
+    import sys
+    from mtglang.convert import convert
+    try:
+        print(convert(Path(args.root), args.card, args.to, {"modern": args.modern}))
+    except (LookupError, KeyError) as e:
+        print(str(e).strip('"'), file=sys.stderr)
+        return 2
+    return 0
+
+
 def cmd_ortho(args) -> int:
     try:
         return _ortho(args)
@@ -267,6 +278,12 @@ def build_parser() -> argparse.ArgumentParser:
     ep.add_argument("--set", action="append", choices=list(scryfall.SETS))
     ep.add_argument("--out", default="build")
     ep.set_defaults(func=cmd_eval_parse)
+    cv = sub.add_parser("convert", help="convert a card's English Oracle text: --to mtgl, en, bg or ast")
+    cv.add_argument("card", help="card name or <set>/<slug>")
+    cv.add_argument("--to", default="mtgl")
+    cv.add_argument("--modern", action="store_true", help="with --to bg: also print today's spelling")
+    cv.add_argument("--root", default=".")
+    cv.set_defaults(func=cmd_convert)
     o = sub.add_parser("ortho", help="convert modern Bulgarian to Ivanchev (pre-1945) spelling, offline")
     o.add_argument("text", nargs="?", help="text to convert (default: read stdin)")
     o.add_argument("--root", default=".")
