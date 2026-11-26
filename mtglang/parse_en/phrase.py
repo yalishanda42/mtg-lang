@@ -166,7 +166,8 @@ class PhraseMixin:
                 parts.append(self.G("legendary"))
             if not parts and not (obj is not None and not multi):
                 raise NoParse(f"no head in {it!r}")
-            core = "".join(parts)
+            parts = [x for x in parts if not x.startswith("«")] + [x for x in parts if x.startswith("«")]
+            core = "".join(parts)                                     # types, then subtypes: ⚝«Jace»
             if basic and multi:
                 core = self.G("basic") + core
             elif basic:
@@ -254,6 +255,10 @@ class PhraseMixin:
             return O("self") if (self.last_self and low in PRONOUNS) else O("that")
         if low == "you":
             return G("you")
+        m = re.fullmatch(r"(its|their|that (?:creature|permanent|spell|card)'s) (controller|owner)s?", low)
+        if m:
+            rel = G("controller", forms={"noun"}) if m.group(2) == "controller" else G("owner", forms={"noun"})
+            return O("that") + rel
         m = re.fullmatch(r"the top (?:(\w+) )?cards? of (your|their|target player's|each player's) library", s)
         if m:
             n = num(m.group(1)) if m.group(1) else "1"

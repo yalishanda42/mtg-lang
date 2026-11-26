@@ -31,6 +31,10 @@ class SentenceMixin:
         out: list[str] = []
         for p in parts:
             self.pending = []
+            m = re.fullmatch(r"Spend this mana only to (.+?)\.?", p)
+            if m and out:                         # a restriction on the mana just added: same sentence
+                out[-1] += f" {self.v.O('restrict')} {self.vp(m.group(1), third=False)}"
+                continue
             out.append(self.sentence(p))
             out += self.pending
         return " ; ".join(o for o in out if o)
@@ -50,23 +54,61 @@ class SentenceMixin:
             body = self.sentence(m.group(1))
             self.pending.insert(0, f"X {O('bind')} {self.value(m.group(2))}")
             return body
+        m = re.fullmatch(r"When you do, (.+)", s)
+        if m:
+            return f"({O('did')} {self.v.R('implies')} {self.chain(m.group(1))})"
+        m = re.fullmatch(r"This ability triggers only once each turn", s)
+        if m:
+            return f"{O('at_most')}1{self.G('turn')}"
+        m = re.fullmatch(r"[Cc]hoose a color", s)
+        if m:
+            return self.G("choose", forms={"verb"}) + self.G("color")
+        m = re.fullmatch(r"[Cc]hoose a creature type", s)
+        if m:
+            return f"{self.G('choose', forms={'verb'})} {O('types')}{self.G('creature')}"
+        m = re.fullmatch(r"During your turn, (.+)", s)
+        if m:
+            return f"{self.chain(m.group(1))} {O('while')} {self.G('turn')}{self.G('you')}"
+        m = re.fullmatch(r"(.+) as long as (.+)", s)
+        if m:
+            try:
+                return f"{self.chain(m.group(1))} {O('while')} {self.condition(m.group(2))}"
+            except NoParse:
+                pass
+        m = re.fullmatch(r"(.+?) costs? (\{[^}]+\}) (less|more) to cast if (.+)", s)
+        if m and self.is_self(m.group(1)):
+            g = self.G("cost less" if m.group(3) == "less" else "cost more", forms={"verb"})
+            return f"{self.condition(m.group(4))} {O('if')} {O('self')} {g}{m.group(2)}"
+        m = re.fullmatch(r"(.+) at the beginning of the next end step", s)
+        if m:
+            return f"({O('begin')}{O('next')}{self.G('end step')} {self.v.R('implies')} {self.chain(m.group(1))})"
         m = re.fullmatch(r"Activate only (.+)", s)
         if m:
             return self.limits(m.group(1))
-        m = re.fullmatch(r"If you do, (.+)", s)
+        instead = self.v.g.symbols[self.v.ops["replace"]].lex["en"]["word"]
+        m = re.fullmatch(r"If (?:you|they) do, (.+)", s)
         if m:
             return f"{O('did')} {O('if')} {self.chain(m.group(1))}"
-        m = re.fullmatch(r"If you don't, (.+)", s)
+        m = re.fullmatch(r"If (?:you|they) (?:don't|can't|didn't), (.+)", s)
         if m:
             return f"{O('didnt')} {O('if')} {self.chain(m.group(1))}"
+        m = re.fullmatch(rf"If (.+?) would (.+?), (.+) {instead}", s)
+        if m:
+            try:
+                return f"{self.would(m.group(1), m.group(2))} {O('replace')} {self.chain(m.group(3))}"
+            except NoParse:
+                pass
         m = re.fullmatch(r"If (.+?), (.+)", s)
         if m:
             try:
                 cond = self.condition(m.group(1))
-                then = self.chain(m.group(2))
-                if then.endswith(" " + self.v.g.symbols[self.v.ops["replace"]].lex["en"]["word"]):
-                    pass
-                return f"{cond} {O('if')} {then}"
+                then = m.group(2)
+                lead = ""
+                if then.endswith(" " + instead):
+                    then, lead = then[:-len(instead) - 1], O("replace") + " "
+                elif then.startswith(instead + " "):
+                    then, lead = then[len(instead) + 1:], O("replace") + " "
+                return f"{cond} {O('if')} {lead}{self.chain(then)}"
             except NoParse:
                 pass
         m = re.fullmatch(r"For each (.+?), (.+)", s)
@@ -150,6 +192,65 @@ class SentenceMixin:
                   "attacking": G("attacking", forms={"adj"})}[m.group(3)]
             neg = O("not") if m.group(2) == "isn't" else ""
             return f"{neg}{self.np(m.group(1), role='subject')}{st}"
+        m = re.fullmatch(r"(.+?) has (\w+) or more (\w+) counters on (?:it|her|him)", s)
+        if m and num(m.group(2)):
+            who = self.np(m.group(1), role="subject")
+            return f"{O('count')}{self.counter(m.group(3))}[{who}] {O('at_least')} {num(m.group(2))}"
+        m = re.fullmatch(r"there are (\w+) or more (.+?) counters on (.+)", s)
+        if m and num(m.group(1)):
+            return f"{O('count')}{self.counter(m.group(2))}[{self.np(m.group(3))}] {O('at_least')} {num(m.group(1))}"
+        m = re.fullmatch(r"there are (\w+) or more (cards?) in (your|their) (graveyard|hand|library)", s)
+        if m and num(m.group(1)):
+            who = G("you") if m.group(3) == "your" else O("that")
+            return f"{O('count')}{G('card')}[{G(m.group(4))}{who}] {O('at_least')} {num(m.group(1))}"
+        m = re.fullmatch(r"you have no cards in (?:your )?(hand|graveyard|library)", s)
+        if m:
+            return f"{O('count')}{G('card')}[{G(m.group(1))}{G('you')}] = 0"
+        m = re.fullmatch(r"your life total is (\w+) or (less|greater)", s)
+        if m and num(m.group(1)):
+            cmp_ = O("at_most") if m.group(2) == "less" else O("at_least")
+            return f"{G('life')}{G('you')} {cmp_} {num(m.group(1))}"
+        m = re.fullmatch(r"(it|that creature|that permanent|.+?) (wasn't|was) (attacking|blocking)", s)
+        if m:
+            st = G("attacking", forms={"adj"}) if m.group(3) == "attacking" else G("blocking", forms={"adj"})
+            neg = O("not") if m.group(2) == "wasn't" else ""
+            return f"{neg}{self.np(m.group(1), role='subject')}{st}"
+        m = re.fullmatch(r"(it|.+?) (isn't|is not) an? (.+)", s)
+        if m:
+            who = self.np(m.group(1), role="subject")
+            return f"{O('not')}({who} {self.v.W('be', forms={'verb'})} {self.kind_phrase(m.group(3))})"
+        m = re.fullmatch(r"you don't control (.+)", s)
+        if m:
+            np_ = self._add_filter(self.np(m.group(1)), G("control", forms={"verb"}) + G("you"))
+            return f"{O('not')}{O('exists')}{np_}"
+        m = re.fullmatch(r"you've (drawn|cast) (\w+) or more (.+?) this turn", s)
+        if m and num(m.group(2)):
+            verb = G("draw", forms={"verb"}) if m.group(1) == "drawn" else G("cast", forms={"verb"})
+            obj = "" if m.group(1) == "drawn" else self.np(m.group(3))
+            return f"{O('count')}{verb}{G('you')}{obj} {G('turn')} {O('at_least')} {num(m.group(2))}"
+        m = re.fullmatch(r"you didn't (.+) this turn", s)
+        if m:
+            return f"{O('not')}({G('you')} {self.past_event(m.group(1))} {G('turn')})"
+        m = re.fullmatch(r"you (gained life|faced a dilemma|.+?ed) this turn", s)
+        if m:
+            return f"{G('you')} {self.past_event(m.group(1))} {G('turn')}"
+        m = re.fullmatch(r"this spell was cast from (?:a|your) graveyard", s)
+        if m:
+            return f"{O('self')} {G('cast', forms={'verb'})}[{G('graveyard')}]"
+        m = re.fullmatch(r"you cast (it|him|her)", s)
+        if m:
+            return f"{G('you')} {G('cast', forms={'verb'})}{O('self')}"
+        m = re.fullmatch(r"(.+?)'s? (power|toughness|mana value) (?:is|was) (\w+) or (greater|less)", s)
+        if m and num(m.group(3)):
+            who = O("that") if m.group(1).lower() in ("that permanent", "that creature", "its", "it") else \
+                self.np(m.group(1), role="subject")
+            cmp_ = O("at_least") if m.group(4) == "greater" else O("at_most")
+            return f"{who}{G(m.group(2))} {cmp_} {num(m.group(3))}"
+        m = re.fullmatch(r"(her|his|its) (power|toughness) is (\w+) or (greater|less)", s)
+        if m and num(m.group(3)):
+            cmp_ = O("at_least") if m.group(4) == "greater" else O("at_most")
+            who = O("self") if self.last_self else O("that")
+            return f"{who}{G(m.group(2))} {cmp_} {num(m.group(3))}"
         m = re.fullmatch(r"you control (.+)", s)
         if m:
             np_ = self.np(m.group(1))
@@ -179,8 +280,26 @@ class SentenceMixin:
         m = re.fullmatch(r"you (?:gained life|didn't cast a spell) this turn", s)
         raise NoParse(f"condition {s!r}")
 
+    def would(self, subj: str, verb: str) -> str:
+        """The event of a replacement: 'a creature an opponent controls' + 'die' → ♞[⚑○]☠."""
+        O, G = self.v.O, self.G
+        time = ""
+        if verb.endswith(" this turn"):
+            verb, time = verb[:-10], " " + G("turn")
+        events = {"die": G("die"), "be destroyed": G("destroy", forms={"verb"})}
+        if verb not in events:
+            raise NoParse(f"would {verb!r}")
+        return self.np(subj, role="subject") + events[verb] + time
+
     def past_event(self, s: str) -> str:
         O, G = self.v.O, self.G
+        if s in ("gained life", "gain life"):
+            return f"{G('life')}+"
+        if s in ("faced a dilemma", "face a dilemma"):
+            return G("face a dilemma", forms={"ed", "verb"})
+        m = re.fullmatch(r"(?:cast|casts) (.+)", s)
+        if m:
+            return f"{G('cast', forms={'verb'})} {self.np(m.group(1))}"
         m = re.fullmatch(r"cast (.+)", s)
         if m:
             return f"{G('cast')} {self.np(m.group(1))}"
@@ -264,7 +383,7 @@ class SentenceMixin:
                  "draw", "draws", "assigns", "aren't", "isn't", "puts", "put", "reveals", "looks", "fights",
                  "sacrifices", "discards", "exiles", "creates", "untaps", "shuffles"):
             return True
-        return self.v.sym(w, kinds={"verb"}, forms={"s"}) is not None
+        return w in self.v.verb_first
 
     # ------------------------------------------------------------ verb phrases
     def vp(self, s: str, third: bool, subject: str | None = None) -> str:
@@ -381,7 +500,7 @@ class SentenceMixin:
             yield _r
         # zero-argument verbs
         g = self._verb_glyph(s, third)
-        if g is not None and not self.v.g.lookup[g].syntax.get("args"):
+        if g is not None and (not self.v.g.lookup[g].syntax.get("args") or " " in s):   # "win the game"
             def _r():
                 return g
             yield _r
@@ -570,7 +689,7 @@ class SentenceMixin:
             s = m.group(1)
         m = re.fullmatch(r"(.+?) under (its owner's|your) control", s)
         if m:
-            extra.insert(0, G("control", forms={"noun"}) + (G("own", forms={"verb"}) if "owner" in m.group(2) else G("you")))
+            extra.insert(0, G("controller", forms={"noun"}) + (G("own", forms={"verb"}) if "owner" in m.group(2) else G("you")))
             s = m.group(1)
         tapped = ""
         if s.endswith(" tapped"):

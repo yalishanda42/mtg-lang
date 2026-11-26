@@ -221,3 +221,65 @@ def test_draw_trigger():
 
 def test_item_filter_in_or():
     assert_line("fra/puppet-crafting", k=0)         # Enchant artifact or non-Aura enchantment
+
+
+# ---------------------------------------------------------------- iteration 2
+
+def test_replacement_would():
+    assert_line("fra/garruk-veiled-butcher", k=0)   # If a creature an opponent controls would die, exile it instead.
+
+
+def test_condition_instead():
+    assert_line("trk/eject-the-warp-core", k=1)     # … If this spell was kicked, that creature gets -6/-6 … instead.
+
+
+def test_condition_counters_on_self():
+    assert_line("trk/peace-in-our-time", k=1)       # … if this enchantment has twelve or more peace counters on it, …
+
+
+def test_condition_didnt_cast():
+    assert_line("fra/edgar-moonlit-sovereign", k=1)  # … if you didn't cast a spell this turn, …
+
+
+def test_condition_wasnt_attacking():
+    assert_line("fra/prophesied-end", k=0)          # Destroy target creature. If it wasn't attacking, its controller draws a card.
+
+
+def test_condition_drawn_n_cards():
+    assert_line("fra/lyra-tolarian-archangel", k=1)  # … if you've drawn three or more cards this turn, …
+
+
+def test_reflexive_when_you_do():
+    assert_line("fra/tether-technician", k=1)       # … you may discard a card. When you do, this creature deals 2 damage …
+
+
+def test_triggers_only_once():
+    assert_line("trk/grand-nagus-zek", k=1)         # … This ability triggers only once each turn.
+
+
+def test_during_your_turn():
+    assert_line("fra/skilled-battlecarver", k=0)    # During your turn, this creature has first strike.
+
+
+def test_as_long_as():
+    assert_line("fra/mind-meanderer", k=1)          # This creature has vigilance as long as you control a Jace planeswalker.
+
+
+def test_costs_less_if():
+    assert_line("fra/traxos-academy-guardian", k=0)  # This spell costs {2} less to cast if you've cast a noncreature spell …
+
+
+def test_spend_mana_only():
+    assert_line("fra/chandra-chill-of-compliance", k=1)  # +1: Add {U}. Spend this mana only to cast a noncreature spell.
+
+
+def test_delayed_end_step():
+    assert_line("trk/lrell-fierce-visionary", k=0)  # … Sacrifice it at the beginning of the next end step.
+
+
+def test_choose_target_sentence():
+    from mtglang.parse_en import CardCtx
+    from mtglang.parse_en.ability import LineTranslator
+    t = LineTranslator(CardCtx.of(card("fra/unsummon"), 0, vocab()), vocab())
+    t.pending = []
+    assert t.sentence("Choose target creature") == f"{vocab().O('choose')} {vocab().O('target')}{vocab().W('creature')}"

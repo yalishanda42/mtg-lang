@@ -53,6 +53,8 @@ class EnVocab:
                 self._add(word, i, key)
             if s.oracle:
                 self._add(s.oracle, i, "oracle")
+        self.verb_first = {k[0] for k, hits in self.forms.items()
+                           if any(f in ("verb", "s") and g.symbols[i].syntax.get("kind") == "verb" for i, f in hits)}
         self.names: dict[tuple[str, ...], str] = {}
         for key, n in g.names.items():
             self.names[tuple(key.split())] = key
