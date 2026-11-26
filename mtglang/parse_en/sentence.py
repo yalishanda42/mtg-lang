@@ -38,6 +38,9 @@ class SentenceMixin:
     def sentence(self, s: str) -> str:
         s = s.strip().rstrip(".")
         O = self.v.O
+        m = re.fullmatch(r"[Cc]hoose (one|two|three) ?—?", s)
+        if m:
+            return f"{self.G('choose', forms={'verb'})}{num(m.group(1))}"
         m = re.fullmatch(r"Then (.+)", s)
         if m:
             s = m.group(1)
@@ -137,6 +140,16 @@ class SentenceMixin:
     def condition(self, s: str) -> str:
         O, G = self.v.O, self.G
         s = s.strip()
+        m = re.fullmatch(r"you control (\w+) or more (.+)", s)
+        if m and num(m.group(1)):
+            np_ = self._add_filter(self.np(m.group(2)), G("control", forms={"verb"}) + G("you"))
+            return f"{O('count')}{np_} {O('at_least')} {num(m.group(1))}"
+        m = re.fullmatch(r"(.+?) (isn't|is) (prepared|tapped|untapped|attacking)", s)
+        if m:
+            st = {"prepared": G("prepared", forms={"ed"}), "tapped": G("tap"), "untapped": O("not") + G("tap"),
+                  "attacking": G("attacking", forms={"adj"})}[m.group(3)]
+            neg = O("not") if m.group(2) == "isn't" else ""
+            return f"{neg}{self.np(m.group(1), role='subject')}{st}"
         m = re.fullmatch(r"you control (.+)", s)
         if m:
             np_ = self.np(m.group(1))
@@ -180,27 +193,36 @@ class SentenceMixin:
         raise NoParse(f"past event {s!r}")
 
     def kind_phrase(self, s: str) -> str:
-        h, f = self.heads(s)
+        h, f = self.heads(s, bare=True)
         return h + (f"[{' '.join(f)}]" if f else "")
 
     def _add_filter(self, np_: str, f: str) -> str:
+        """Add a filter condition; control/owner/zone conditions go first (``[≠◈ ⚑●]`` would read ≠ (◈⚑) ●)."""
         if np_.endswith("]"):
-            return np_[:-1] + " " + f + "]"
+            i = np_.rindex("[")
+            return f"{np_[:i]}[{f} {np_[i + 1:-1]}]"
         return np_ + f"[{f}]"
 
     # ------------------------------------------------------------ clauses
     def clause(self, s: str, shared: bool = False) -> str:
+        ls = self.last_self
+        try:
+            return self._clause_t(s, shared)
+        except NoParse:
+            self.last_self = ls                 # a failed attempt never changes what "it" refers to
+            raise
+
+    def _clause_t(self, s: str, shared: bool) -> str:
         s = s.strip()
         O, G = self.v.O, self.G
-        time = ""
         for pat, fn in TIMES:
             m = re.search(pat, s)
             if m:
-                time = " " + fn(self)
-                s = s[:m.start()]
-                break
-        body = self._clause(s, shared)
-        return body + time
+                try:
+                    return self._clause(s[:m.start()], shared) + " " + fn(self)
+                except NoParse:
+                    break
+        return self._clause(s, shared)
 
     def _clause(self, s: str, shared: bool) -> str:
         O, G = self.v.O, self.G
@@ -209,8 +231,9 @@ class SentenceMixin:
             return f"{G('you')} {O('may')} {self.vp(m.group(1), third=False)}"
         # imperative / shared-subject verb phrase
         low = s[:1].lower() + s[1:]
+        ls = self.last_self
         try:
-            return self.vp(low, third=shared)
+            return self.vp(low, third=shared, subject="shared" if shared else None)
         except NoParse as e:
             first = e
         # subject + verb phrase: split before a finite verb
@@ -220,6 +243,7 @@ class SentenceMixin:
             if not self._finite(w):
                 continue
             subj, rest = " ".join(words[:i]), " ".join(words[i:])
+            self.last_self = ls
             try:
                 subj_n = self.subject(subj)
             except NoParse:
@@ -245,6 +269,7 @@ class SentenceMixin:
     # ------------------------------------------------------------ verb phrases
     def vp(self, s: str, third: bool, subject: str | None = None) -> str:
         last = None
+        ls = self.last_self
         for rule in self._vp_rules(s.strip(), third, subject):
             saved = list(self.pending)
             try:
@@ -254,6 +279,7 @@ class SentenceMixin:
                 return out
             except NoParse as e:
                 self.pending[:] = saved
+                self.last_self = ls
                 last = e
         raise NoParse(f"verb phrase {s.strip()!r}")
 
@@ -364,6 +390,12 @@ class SentenceMixin:
                 return G("shuffle", forms={"verb"})
             yield _r
         # create tokens
+        m = re.fullmatch(rf'{verb("get")} an emblem with "(.+)"', s)
+        if m:
+            def _r():
+                return (f"{G('create', forms={'verb'})} {G('emblem')} {G('gain', forms={'verb'})} "
+                        f"({self.quoted(m.group(1))})")
+            yield _r
         m = re.fullmatch(rf"{verb('create')} (.+)", s)
         if m:
             def _r():
@@ -388,6 +420,16 @@ class SentenceMixin:
         if m:
             def _r():
                 return f"{self.np(m.group(1))} {G('put', forms={'verb'})} {self.destination(m.group(2))}"
+            yield _r
+        m = re.fullmatch(r"(\w+) (.+)", s)
+        if m:
+            def _r():
+                g = self._verb_glyph(m.group(1), third)
+                if g is None or self.v.g.lookup[g].syntax.get("args") not in (["amount", "object"], ["object"]):
+                    return None
+                if self.v.g.lookup[g].syntax.get("op") in ("transfer",):
+                    return None
+                return f"{g} {self.np(m.group(2))}"
             yield _r
         m = re.fullmatch(rf"{verb('exile')} (.+)", s)
         if m:
@@ -492,9 +534,12 @@ class SentenceMixin:
         """'flying', 'first strike and deathtouch', 'trample, hexproof, or haste' → ∋K ∧ ∋K2."""
         O, G = self.v.O, self.G
         has = G("gain", forms={"verb"})
-        items = split_list(s.replace(" and ", ", "))
+        items = split_list(s, conj="and")
         out = []
         for it in items:
+            if it.startswith('"') and it.endswith('"'):
+                out.append(f"{has} ({self.quoted(it[1:-1])})")
+                continue
             k = self.keyword_glyph(it)
             if k is None:
                 raise NoParse(f"keyword {it!r}")
@@ -611,7 +656,7 @@ class SentenceMixin:
         """'flying' / 'haste and "quoted ability"' after a token."""
         O, G = self.v.O, self.G
         has = G("gain", forms={"verb"})
-        items = split_list(s.replace(" and ", ", "))
+        items = split_list(s, conj="and")
         out = []
         for it in items:
             it = it.strip()

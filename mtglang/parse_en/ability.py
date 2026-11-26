@@ -47,7 +47,7 @@ class LineTranslator(PhraseMixin, SentenceMixin):
         kw = self.keyword_line(s)
         if kw is not None:
             return kw
-        m = re.fullmatch(r"([+\-−]?\d+|[+\-−]X): (.+)", s)
+        m = re.fullmatch(r"\[?([+\-−]?\d+|[+\-−]X)\]?: (.+)", s)
         if m:
             return f"{m.group(1)} {R('cost_sep')} {self.effects(m.group(2))}"
         parts = split_top(s, ": ")
@@ -194,12 +194,12 @@ class LineTranslator(PhraseMixin, SentenceMixin):
     def beginning(self, s: str) -> str:
         O, G = self.v.O, self.G
         begin = O("begin")
-        m = re.fullmatch(r"(your|each|the|each player's|each opponent's) (upkeep|end step|draw step|first main phase"
+        m = re.fullmatch(r"(your |each |the |each player's |each opponent's |)(upkeep|end step|draw step|first main phase"
                          r"|combat on your turn)", s)
         steps = {"upkeep": G("upkeep"), "end step": G("end step"), "combat on your turn": G("combat") + G("turn") + G("you"),
                  "first main phase": G("main phase") + "1"}
         if m:
-            who, step = m.groups()
+            who, step = m.group(1).strip(), m.group(2)
             if step == "draw step":
                 g = G("draw", forms={"verb"})
                 return f"{begin}{g} {O('each')}{G('turn')}{G('opponent') if 'opponent' in who else G('player')}"
@@ -214,28 +214,68 @@ class LineTranslator(PhraseMixin, SentenceMixin):
 
     def event(self, s: str) -> str:
         O, G = self.v.O, self.G
-        m = re.fullmatch(r"(.+?) (enters|dies|attacks|becomes tapped)", s)
+        # several events: "this creature enters or dies"
+        m = re.fullmatch(r"(.+?) ((?:enters|dies|attacks|deals combat damage to a player)"
+                         r"(?: or (?:enters|dies|attacks|deals combat damage to a player))+)", s)
         if m:
-            verb = {"enters": G("enter"), "dies": G("die"), "attacks": G("attack", forms={"verb"}),
+            verbs = m.group(2).split(" or ")
+            return "(" + f" {O('or')} ".join(self.event(f"{m.group(1)} {v_}") for v_ in verbs) + ")"
+        m = re.fullmatch(r"(.+?) (enters|enter|dies|die|attacks|attack|becomes tapped)( untapped| tapped)?", s)
+        if m:
+            verb = {"enters": G("enter"), "enter": G("enter"), "dies": G("die"), "die": G("die"),
+                    "attacks": G("attack", forms={"verb"}), "attack": G("attack", forms={"verb"}),
                     "becomes tapped": G("tap")}[m.group(2)]
-            return self.np(m.group(1), role="subject") + verb
-        m = re.fullmatch(r"one or more (.+?) (enter|die|attack)", s)
+            subj = self.event_subject(m.group(1))
+            st = ""
+            if m.group(3) == " untapped":
+                st = f"[{O('not')}{G('tap')}]"
+            elif m.group(3) == " tapped":
+                st = f"[{G('tap')}]"
+            return subj + verb + st
+        m = re.fullmatch(r"one or more (.+?) leave (your graveyard)", s)
         if m:
-            verb = {"enter": G("enter"), "die": G("die"), "attack": G("attack", forms={"verb"})}[m.group(2)]
-            return self.np(m.group(1), role="subject") + verb
-        m = re.fullmatch(r"(you|an opponent|a player) casts? (.+)", s)
-        if m:
-            return f"{self.np(m.group(1))} {G('cast', forms={'verb'})} {self.np(m.group(2))}"
+            np_ = self._add_filter(self.np(m.group(1)), G("graveyard") + G("you"))
+            return f"{O('at_least')}1{np_}{G('leave the battlefield', forms={'verb'})}"
         m = re.fullmatch(r"you gain life", s)
         if m:
             return f"{G('you')} {G('life')}+"
+        m = re.fullmatch(r"(you|an opponent|a player) draws? a card", s)
+        if m:
+            return f"{self.np(m.group(1))} {G('draw', forms={'verb'})}"
         m = re.fullmatch(r"(.+?) deals combat damage to (a player|an opponent|you)", s)
         if m:
             return f"{self.np(m.group(1))} {G('damage')}{G('combat')} {G('put', forms={'verb'})} {self.np(m.group(2))}"
-        m = re.fullmatch(r"you discard (.+)", s)
+        m = re.fullmatch(r"you activate a loyalty ability", s)
         if m:
-            return f"{G('you')} {G('discard', forms={'verb'})}{self.np(m.group(1))}"
+            return f"{G('you')} {G('activate', forms={'verb'})}{G('loyalty')}"
+        m = re.fullmatch(r"(you|an opponent|a player) (\w+) or (\w+)", s)
+        if m:
+            a = self.v.sym(m.group(2), kinds={"verb"}, forms={"verb", "s"})
+            b = self.v.sym(m.group(3), kinds={"verb"}, forms={"verb", "s"})
+            if a and b:
+                return f"{self.np(m.group(1))} ({a} {O('or')} {b})"
+        m = re.fullmatch(r"(you|an opponent|a player) (attack|attacks)", s)
+        if m:
+            return f"{self.np(m.group(1))} {G('attack', forms={'verb'})}"
+        # general: subject + verb phrase ("you cast a noncreature spell", "you face a dilemma")
+        words = s.split(" ")
+        for i in range(1, len(words)):
+            try:
+                subj = self.np(" ".join(words[:i]), role="subject")
+                return f"{subj} {self.vp(' '.join(words[i:]), third=True, subject=subj)}"
+            except NoParse:
+                continue
         raise NoParse(f"event {s!r}")
+
+    def event_subject(self, s: str) -> str:
+        """'Mabel or another creature you control' → (◈ ∨ ♞[⚑● ≠◈])."""
+        m = re.fullmatch(r"(.+?) or (another .+)", s)
+        if m and self.is_self(m.group(1)):
+            self.last_self = True
+            other = self.np(m.group(2), role="subject")
+            self.last_self = False
+            return f"({self.v.O('self')} {self.v.O('or')} {other})"
+        return self.np(s, role="subject")
 
     # ------------------------------------------------------------ quoted abilities
     def quoted(self, s: str) -> str:

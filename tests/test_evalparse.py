@@ -42,3 +42,8 @@ def test_holdout_shape():
     assert len(h) == 60
     assert sum(r.startswith("fra/") for r in h) == 30 and sum(r.startswith("trk/") for r in h) == 30
     assert h <= set(gold())
+
+
+def test_canon_filter_order_is_spelling():
+    from mtglang.evalparse import same_ast
+    assert same_ast(sem().parse_ability("✖ ◎▣[¬⛰ ⚑○]"), sem().parse_ability("✖ ◎▣[⚑○ ¬⛰]"))

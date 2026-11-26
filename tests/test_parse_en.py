@@ -43,7 +43,12 @@ def parsed_line(ref, face=0, k=0):
     c = card(ref)
     f = c.faces[face]
     line = oracle_lines(f)[k]
-    return parse_line(line, CardCtx.of(c, face), vocab()), gold()[ref].faces[face].abilities[k]
+    from mtglang.cardfile import parse_card_file
+    from mtglang.lineparser import LineParser
+    from mtglang.semparse import SemParser
+    doc, _ = parse_card_file(ROOT / "cards" / f"{ref}.mtgl", LineParser(g()))
+    want = SemParser(g()).parse_ability(doc.faces[face].abilities[k].text)      # line k, not grouped modes
+    return parse_line(line, CardCtx.of(c, face, vocab()), vocab()), want
 
 
 def assert_line(ref, face=0, k=0):
@@ -142,3 +147,77 @@ def test_eval_parse_ratchet():
     from mtglang.evalparse import evaluate, summary
     base = json.loads((ROOT / "tests" / "eval_parse_baseline.json").read_text())
     assert summary(evaluate(ROOT))["gold"] >= base["gold"]
+
+
+# ---------------------------------------------------------------- iteration 1
+
+def test_trigger_enters_or_dies():
+    assert_line("fra/apex-witchstalker", k=1)       # When this creature enters or dies, you gain 2 life.
+
+
+def test_trigger_choose_one():
+    assert_line("fra/archive-arbiter", k=1)         # When this creature enters, choose one —
+
+
+def test_quoted_loyalty_grant():
+    assert_line("fra/way-of-the-wildspeaker", k=1)  # Planeswalkers you control have "[−4]: Create …"
+
+
+def test_emblem():
+    assert_line("fra/ajani-resolute", k=3)          # −10: You get an emblem with "Creatures you control get +2/+2."
+
+
+def test_cast_noncreature_trigger():
+    assert_line("trk/tal-shiar-analyst", k=1)       # Whenever you cast a noncreature spell, …
+
+
+def test_face_dilemma_trigger():
+    assert_line("trk/seven-of-nine", k=0)           # Whenever you face a dilemma, draw a card.
+
+
+def test_self_or_another_trigger():
+    assert_line("fra/mabel-valley-hero", k=0)       # Whenever Mabel or another creature you control enters, …
+
+
+def test_isnt_prepared_condition():
+    assert_line("fra/paradox-shaper-omit-variables", k=0)   # … if this creature isn't prepared, it becomes prepared.
+
+
+def test_control_n_or_more_condition():
+    assert_line("fra/deserted-beach", k=0)          # This land enters tapped unless you control two or more other lands.
+
+
+def test_top_of_library():
+    assert_line("trk/silicate-surveyor", k=1)       # When this creature enters, exile the top card of your library. …
+
+
+def test_shared_subject_life():
+    assert_line("trk/relentless-drednok", k=1)      # …: You draw a card and lose 1 life.
+
+
+def test_it_after_self_event():
+    assert_line("fra/warriors-blades", k=0)         # When this Equipment enters, it deals 3 damage to any target and …
+
+
+def test_attacking_or_blocking():
+    assert_line("fra/gideons-memorial", k=2)        # … target attacking or blocking creature.
+
+
+def test_is_a_subtype():
+    assert_line("fra/koth-the-geomancer", k=1)      # … If that land is a Mountain, add {R}.
+
+
+def test_basic_land_or_planet():
+    assert_line("trk/final-frontier", k=0)          # Search your library for a basic land card or Planet card, …
+
+
+def test_basic_plains():
+    assert_line("trk/oberth-class-starship", k=0)   # … search your library for a basic Plains card, …
+
+
+def test_draw_trigger():
+    assert_line("trk/data-new-life", k=0)           # Whenever you draw a card, …
+
+
+def test_item_filter_in_or():
+    assert_line("fra/puppet-crafting", k=0)         # Enchant artifact or non-Aura enchantment

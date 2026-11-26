@@ -47,11 +47,16 @@ def or_join(items: list[str], op: str) -> str:
     return items[0] if len(items) == 1 else "(" + f" {op} ".join(items) + ")"
 
 
-def split_list(s: str) -> list[str]:
-    """'a, b, or c' / 'a or b' / 'a and/or b' → items (connector discarded)."""
+def split_list(s: str, conj: str = "or") -> list[str]:
+    """'a, b, or c' / 'a or b' / 'a and/or b' → items (connector discarded); quoted text stays whole."""
     s = s.replace(" and/or ", " or ")
-    parts = [p.strip() for p in re.split(r",\s*(?:or\s+|and\s+)?|\s+or\s+", s) if p.strip()]
-    return parts
+    out = []
+    for chunk in split_top(s, ", "):
+        chunk = re.sub(rf"^(?:or|and) ", "", chunk.strip())
+        for piece in split_top(chunk, f" {conj} "):
+            if piece.strip():
+                out.append(piece.strip())
+    return out
 
 
 class PhraseMixin:
@@ -97,63 +102,82 @@ class PhraseMixin:
             return g
         key = self.v.name(w) or (self.v.name(w[:-1]) if w.endswith("s") else None) \
             or (self.v.name(w[:-2]) if w.endswith("es") else None)
-        if key is not None and self.v.g.names[key].cls in ("subtype",):
+        if key is not None and (self.v.g.names[key].cls == "subtype" or key in self.v.subtype_of):
             return f"«{key}»"
         return None
 
     # ------------------------------------------------------------ heads
-    def heads(self, s: str) -> tuple[str, list[str]]:
-        """'artifact creature card' / 'creature or planeswalker' / 'Klingon' → (heads notation, extra filters)."""
+    def heads(self, s: str, bare: bool = False) -> tuple[str, list[str]]:
+        """'artifact creature card' / 'creature or planeswalker' / 'Klingon' → (heads notation, extra filters).
+
+        ``bare``: subtypes stay bare (a predicate: "is a Mountain" → ∈ «Mountain»)."""
         words = s.split()
         if not words:
             raise NoParse("empty head")
         obj = None
-        last = words[-1]
-        lg = self.v.sym(last, kinds={"object"})
+        lg = self.v.sym(words[-1], kinds={"object"})
         if lg is not None and len(words) > 1 and lg != self.G("permanent"):
             obj, words = lg, words[:-1]
-        elif lg is not None and lg == self.G("permanent") and len(words) > 1:
-            obj, words = None, words
         filters: list[str] = []
-        pre_obj = ""
         body = " ".join(words)
+        body = re.sub(r"\b(non[-\w]+), (?=non)", r"\1 ", body)          # "noncreature, nonland permanent"
+        m = re.fullmatch(r"(\w+) or (\w+) (.+)", body)
+        if m and self.color(m.group(1)) and self.color(m.group(2)):    # "black or green creature or planeswalker"
+            filters.append(or_join([self.color(m.group(1)), self.color(m.group(2))], self.v.O("or")))
+            body = m.group(3)
         items = split_list(body) if (" or " in body or "," in body) else [body]
+        multi = len(items) > 1
         out = []
         for it in items:
             iw = it.split()
-            parts, legendary = [], False
-            for j, w in enumerate(iw):
+            if obj is not None and len(iw) > 1 and self.v.sym(iw[-1], kinds={"object"}) == obj:
+                iw = iw[:-1]                                          # "land card or Planet card"
+            parts, legendary, basic, item_f = [], False, False, []
+            for w in iw:
                 lw = w.lower()
                 if lw == "legendary":
                     legendary = True
                     continue
                 if lw == "basic":
-                    filters.append(self.G("basic"))
+                    basic = True
                     continue
                 if lw.startswith("non"):
                     rest = w[4:] if w[3:4] == "-" else w[3:]
                     t = self.type_word(rest)
                     if t is None:
                         raise NoParse(f"non-{rest}")
-                    filters.append(self.v.O("not") + t)
+                    item_f.append(self.v.O("not") + t)
                     continue
                 c = self.color(lw)
                 if c is not None:
-                    filters.append(c)
+                    item_f.append(c)
                     continue
                 t = self.type_word(w)
                 if t is None:
                     raise NoParse(f"head word {w!r}")
                 if t.startswith("«"):
-                    t = self.subtype_head(t[1:-1], bare=obj is not None or len(iw) > 1 or len(items) > 1)
+                    name = t[1:-1]
+                    if basic and self.v.subtype_of.get(name) == "Land":
+                        t = self.G("land", kinds={"type"}) + t
+                    else:
+                        t = self.subtype_head(name, bare=bare or obj is not None or len(iw) > 1 or multi)
                 parts.append(t)
             if legendary:
                 parts.append(self.G("legendary"))
-            if not parts:
+            if not parts and not (obj is not None and not multi):
                 raise NoParse(f"no head in {it!r}")
-            out.append("".join(parts))
+            core = "".join(parts)
+            if basic and multi:
+                core = self.G("basic") + core
+            elif basic:
+                filters.append(self.G("basic"))
+            if multi and item_f:
+                core += f"[{' '.join(item_f)}]"                       # "non-Aura enchantment" binds to its item
+            else:
+                filters += item_f
+            out.append(core)
         h = or_join(out, self.v.O("or"))
-        return (obj or "") + pre_obj + h, filters
+        return (obj or "") + h, filters
 
     # ------------------------------------------------------------ filters after the head
     def post_filters(self, s: str) -> list[str]:
@@ -230,6 +254,16 @@ class PhraseMixin:
             return O("self") if (self.last_self and low in PRONOUNS) else O("that")
         if low == "you":
             return G("you")
+        m = re.fullmatch(r"the top (?:(\w+) )?cards? of (your|their|target player's|each player's) library", s)
+        if m:
+            n = num(m.group(1)) if m.group(1) else "1"
+            who = {"your": G("you"), "their": O("that"), "target player's": O("target") + G("player"),
+                   "each player's": O("each") + G("player")}[m.group(2)]
+            self.last_self = False
+            return f"{G('top')}{n}{G('library')}{who}"
+        m = re.fullmatch(r"(\w+) or more (.+)", s)
+        if m and num(m.group(1)):
+            return f"{O('at_least')}{num(m.group(1))}{self.np(m.group(2))}"
         if low == "any target":
             self.last_self = False
             return O("target")
@@ -296,7 +330,7 @@ class PhraseMixin:
             m = re.match(r"(attacking or blocking|attacking|blocking|untapped|tapped) ", rest)
             if not m:
                 break
-            st = {"attacking": G("attack", forms={"adj"}), "blocking": G("block", forms={"adj"}),
+            st = {"attacking": G("attacking", forms={"adj"}), "blocking": G("blocking", forms={"adj"}),
                   "untapped": O("not") + G("tap"), "tapped": G("tap")}
             if m.group(1) == "attacking or blocking":
                 states.append(f"({G('attack')} {O('or')} {G('block')})")
@@ -323,6 +357,8 @@ class PhraseMixin:
             obj = h[0] if h and self.v.sym_glyph_kind(h[0]) == "object" else ""
             core = h[len(obj):]
             return f"{pre}{obj}[{self.G('basic')}{core}{(' ' + ' '.join(conds)) if conds else ''}]"
+        if len(conds) == 1 and conds[0].startswith("(") and conds[0].endswith(")"):
+            conds = [conds[0][1:-1]]
         return pre + h + (f"[{' '.join(conds)}]" if conds else "")
 
     def player(self, s: str) -> str | None:

@@ -25,6 +25,8 @@ def canon(node: Any) -> Any:
                 continue
             if name == "sign":
                 out[name] = "-" if value == "−" else value
+            elif name == "conds" and isinstance(node, A.Filter):
+                out[name] = sorted((canon(c) for c in value), key=repr)       # a conjunction: order is spelling
             elif name == "args" and isinstance(value, tuple):
                 out[name] = sorted(((slot, canon(child)) for slot, child in value), key=repr)
             else:
