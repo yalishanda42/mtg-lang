@@ -64,3 +64,27 @@ def test_validate_warns_symbols_without_en_words(fx_copy):
     (w,) = [i for i in issues if i.code == "G-LEX-EN"]
     assert w.severity == "warning"
     assert "⊕" in w.message or "Ad" in w.message or "symbol" in w.message
+
+
+def test_every_nonstructural_symbol_has_lex_en():
+    g = load_glossary(ROOT / "glossary")
+    missing = [s.glyph for s in g.symbols
+               if s.syntax.get("kind") != "structural" and not s.lex.get("en") and not s.oracle]
+    assert missing == []
+
+
+def test_target_word_from_glossary(tmp_path):
+    import re
+    import shutil
+    from mtglang.astexport import card_ast
+    from mtglang.realize.en import render_card
+    shutil.copytree(ROOT / "glossary", tmp_path / "glossary")
+    p = tmp_path / "glossary" / "symbols.yaml"
+    s = p.read_text()
+    line = next(l for l in s.splitlines() if l.startswith("- {glyph: ◎,"))
+    new = re.sub(r"lex: \{en: \{word: target\b", "lex: {en: {word: chosen", line)
+    assert new != line
+    p.write_text(s.replace(line, new))
+    g = load_glossary(tmp_path / "glossary")
+    card = card_ast(ROOT, "fra/unsummon")
+    assert render_card(card, g)[0].lines == ("Return chosen creature to its owner's hand.",)

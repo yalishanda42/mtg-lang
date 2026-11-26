@@ -100,6 +100,16 @@ class En:
             return gap(f"{s.glyph}.{key}")
         return v
 
+    def opw(self, op: str, key: str = "word") -> str:
+        """English word of the glossary symbol whose syntax op is ``op`` (first such symbol)."""
+        if not hasattr(self, "_opi"):
+            self._opi = {}
+            for i, sym in enumerate(self.g.symbols):
+                self._opi.setdefault(sym.syntax.get("op"), i)
+        i = self._opi.get(op)
+        v = self.lex.sym(i).get(key) if i is not None else None
+        return v if v is not None else gap(f"{op}.{key}")
+
     def number(self, n, word: bool = True) -> str:
         if isinstance(n, A.Num):
             if word and 0 <= n.value < len(NUM_WORDS):
@@ -375,10 +385,10 @@ class En:
         if p.lead is not None:
             body = self.inline(p.clauses[0])
             if p.lead == "if_do":
-                return f"if you do, {body}"
+                return f"{self.opw('did')}, {body}"
             if p.lead == "if_dont":
-                return f"if you don't, {body}"
-            return f"{body} instead"
+                return f"{self.opw('didnt')}, {body}"
+            return f"{body} {self.opw('replace')}"
         if len(p.clauses) == 1:
             return self.inline(p.clauses[0])
         kinds = {j.kind for j in p.joins}
@@ -407,19 +417,19 @@ class En:
                 return f"if {a}, {b}"
             a, b = (self.inline(c) for c in p.clauses)
             if j == "while":
-                return f"{a} as long as {self.condition(p.clauses[1])}"
+                return f"{a} {self.opw('while')} {self.condition(p.clauses[1])}"
             if j == "as_though":
-                return f"{a} as though {b}"
+                return f"{a} {self.opw('as_though')} {b}"
             if j == "if":
                 return f"if {a}, {b}"
             if j == "unless":
                 return f"{a} unless {b}"
             first = p.clauses[0]
             if j in ("until", "during") and isinstance(first, A.Nested):
-                lead = f"until {b}" if j == "until" else b
+                lead = f"{self.opw('until')} {b}" if j == "until" else b
                 return f"{lead}, {a}"
             if j == "until":
-                return f"{a} until {b}"
+                return f"{a} {self.opw('until')} {b}"
             if j == "during":
                 return f"{a} {b}"
         return gap("join:" + "+".join(j.kind for j in p.joins))
@@ -435,7 +445,7 @@ class En:
             cond = self.inline(ev)
         finally:
             self._modal = None
-        return f"if {cond}, {self.inline(eff)} instead"
+        return f"if {cond}, {self.inline(eff)} {self.opw('replace')}"
 
     _modal: str | None = None
 
@@ -497,7 +507,7 @@ class En:
         if c.optional:
             if not subj:
                 subj = "you" if c.mood == "imperative" else subj
-            body = "may " + self.base_form(c, body)
+            body = self.opw("may") + " " + self.base_form(c, body)
         return " ".join(x for x in (subj, body, rest) if x)
 
     def base_form(self, c: ClausePlan, body: str) -> str:
@@ -798,7 +808,7 @@ class En:
                 return f"each of those {self.head_words(dataclasses_replace(p.antecedent, number='pl', mods=()))}"
             return self.anaphor(p)
         if not p.heads and self._mod(p, "quant") is not None and self.op(self._mod(p, "quant")) == "target":
-            return "any target"
+            return "any " + self.opw("target")
         q = p.quantity
         if q == "exists":
             ctl = self.control_rel(p)
@@ -824,21 +834,21 @@ class En:
             post = f"named {self.value(name)} {post}".strip()
         quant = self._mod(p, "quant")
         target = quant is not None and self.op(quant) == "target"
-        core = f"target {noun}" if target else noun
+        core = f"{self.w(quant, 'word')} {noun}" if target else noun
         oth = "other " if other else ""
         if q == "up_to":
             count = self._mod(p, "count")
             n = count.value if isinstance(count, A.Bound) else count
-            out = f"up to {self.number(n)} {oth}{core}"
+            out = f"{self.opw('at_most')} {self.number(n)} {oth}{core}"
         elif q == "one":
             if other:
-                out = f"another {core}"
+                out = f"{self.opw('other')} {core}"
             elif target or definite:
                 out = core
             else:
                 out = f"{article(core)} {core}"
         elif q == "each":
-            out = f"all {oth}{core}" if each_all else f"each {oth}{core}"
+            out = f"{self.opw('each', 'pl')} {oth}{core}" if each_all else f"{self.opw('each')} {oth}{core}"
         elif q == "exists":
             out = f"{article(core)} {core}"
         elif q == "exactly":
