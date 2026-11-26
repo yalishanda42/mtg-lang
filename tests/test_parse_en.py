@@ -87,3 +87,58 @@ def test_unparsed_reported():
     assert all(isinstance(v, str) for v in pc.unparsed.values())
     assert "0.2" not in pc.unparsed and "0.0" not in pc.unparsed   # keyword lines parsed
     assert issubclass(NoParse, Exception)
+
+
+# ---------------------------------------------------------------- Task 4
+
+def test_triggered_line():
+    assert_line("fra/vinelasher-adept", k=1)        # When this creature enters, put three +1/+1 counters on …
+
+
+def test_activated_line():
+    assert_line("trk/dal-rel-augment-orphan", k=1)  # {3}, Sacrifice a land: Draw a card.
+
+
+def test_static_line():
+    assert_line("trk/tricorder", k=0)               # Equipped creature gets +1/+1.
+
+
+def _parsed(ref):
+    from mtglang.parse_en import parse_card as parse_en_card
+    return parse_en_card(card(ref), g(), snap(), vocab())
+
+
+def test_modal_card():
+    from mtglang.evalparse import canon
+    pc = _parsed("fra/fatehold-charm")
+    assert not pc.unparsed, pc.unparsed
+    assert canon(pc.card.faces[0].abilities) == canon(gold()["fra/fatehold-charm"].faces[0].abilities)
+
+
+def test_saga_chapters():
+    from mtglang.evalparse import canon
+    pc = _parsed("trk/those-old-scientists")
+    want = gold()["trk/those-old-scientists"].faces[0].abilities
+    assert canon(pc.card.faces[0].abilities[0]) == canon(want[0])          # I — Draw two cards, then discard two cards.
+
+
+def test_two_faced_alignment():
+    from mtglang.evalparse import canon
+    pc = _parsed("fra/vigorbloom-vanguard-seed-suture")
+    assert "1.0" in pc.notation and "1.0" not in pc.unparsed
+    assert canon(pc.card.faces[1].abilities[0]) == canon(gold()["fra/vigorbloom-vanguard-seed-suture"].faces[1].abilities[0])
+
+
+def test_partial_line_is_unparsed():
+    from mtglang.parse_en import CardCtx, NoParse, parse_line
+    import pytest
+    ctx = CardCtx.of(card("fra/unsummon"), 0, vocab())
+    with pytest.raises(NoParse):
+        parse_line("Draw a card. Frobnicate the zorgle.", ctx, vocab())
+
+
+def test_eval_parse_ratchet():
+    import json
+    from mtglang.evalparse import evaluate, summary
+    base = json.loads((ROOT / "tests" / "eval_parse_baseline.json").read_text())
+    assert summary(evaluate(ROOT))["gold"] >= base["gold"]

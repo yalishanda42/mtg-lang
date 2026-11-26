@@ -288,6 +288,11 @@ class PhraseMixin:
         # premodifiers: states
         states = []
         while True:
+            m = re.match(r"(enchanted|equipped) ", rest, re.I)
+            if m:
+                states.append(self.v.W(m.group(1), kinds={"keyword"}, forms={"adj"}) + O("self"))
+                rest = rest[m.end():]
+                continue
             m = re.match(r"(attacking or blocking|attacking|blocking|untapped|tapped) ", rest)
             if not m:
                 break

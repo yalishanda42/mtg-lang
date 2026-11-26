@@ -208,15 +208,11 @@ class SentenceMixin:
         if m:
             return f"{G('you')} {O('may')} {self.vp(m.group(1), third=False)}"
         # imperative / shared-subject verb phrase
+        low = s[:1].lower() + s[1:]
         try:
-            return self.vp(s, third=shared)
+            return self.vp(low, third=shared)
         except NoParse as e:
             first = e
-        if shared:
-            try:
-                return self.vp(s, third=False)
-            except NoParse:
-                pass
         # subject + verb phrase: split before a finite verb
         words = s.split(" ")
         for i in range(1, len(words)):
@@ -248,157 +244,242 @@ class SentenceMixin:
 
     # ------------------------------------------------------------ verb phrases
     def vp(self, s: str, third: bool, subject: str | None = None) -> str:
+        last = None
+        for rule in self._vp_rules(s.strip(), third, subject):
+            saved = list(self.pending)
+            try:
+                out = rule()
+                if out is None:
+                    raise NoParse("rule declined")
+                return out
+            except NoParse as e:
+                self.pending[:] = saved
+                last = e
+        raise NoParse(f"verb phrase {s.strip()!r}")
+
+    def _vp_rules(self, s: str, third: bool, subject: str | None):
         O, G = self.v.O, self.G
         s = s.strip()
         V = r"(?:{})"
 
         def verb(base: str, s3: str | None = None) -> str:
             s3 = s3 or (base + "s")
-            return (s3 if third else base)
+            return f"(?:{s3}|{base})"
 
         # P/T change, keyword grant
         m = re.fullmatch(rf"{verb('get')} ({PT})(?: and {verb('gain', 'gains')}| and {verb('have', 'has')})? ?(.*)", s)
         if m:
-            out = self.pt(m.group(1))
-            if m.group(2):
-                out += f" {O('and')} " + self.grant(m.group(2))
-            elif s.split(" ", 2)[-1] != m.group(1):
-                raise NoParse("get +x/+x tail")
-            return out
+            def _r():
+                out = self.pt(m.group(1))
+                if m.group(2):
+                    out += f" {O('and')} " + self.grant(m.group(2))
+                elif s.split(" ", 2)[-1] != m.group(1):
+                    raise NoParse("get +x/+x tail")
+                return out
+            yield _r
         m = re.fullmatch(rf"{verb('get')} ({PT}) for each (.+)", s)
         if m:
-            return f"{self.pt(m.group(1))} {O('times')} {O('count')}{self.np(m.group(2))}"
+            def _r():
+                return f"{self.pt(m.group(1))} {O('times')} {O('count')}{self.np(m.group(2))}"
+            yield _r
         m = re.fullmatch(rf"(?:{verb('gain')}|{verb('have', 'has')}) (.+)", s)
         if m:
-            return self.grant(m.group(1))
+            def _r():
+                return self.grant(m.group(1))
+            yield _r
         m = re.fullmatch(rf"{verb('have', 'has')} base power and toughness ({PT})", s)
         if m:
-            return f"{self.G('base power and toughness')}{m.group(1)}"
+            def _r():
+                return f"{self.G('base power and toughness')}{m.group(1)}"
+            yield _r
         m = re.fullmatch(rf"{verb('lose', 'loses')} all abilities", s)
         if m:
-            return f"{self.G('lose', forms={'verb'})}{O('each')}"
+            def _r():
+                return f"{self.G('lose', forms={'verb'})}{O('each')}"
+            yield _r
         # damage
         m = re.fullmatch(rf"{verb('deal')} (\w+) damage to (.+)", s)
         if m and num(m.group(1)):
-            return f"{G('damage')}{num(m.group(1))} {G('put', forms={'verb'})} {self.np(m.group(2))}"
+            def _r():
+                return f"{G('damage')}{num(m.group(1))} {G('put', forms={'verb'})} {self.np(m.group(2))}"
+            yield _r
         m = re.fullmatch(rf"{verb('deal')} damage equal to (.+?) to (.+)", s)
         if m:
-            return f"{G('damage')}{self.value(m.group(1))} {G('put', forms={'verb'})} {self.np(m.group(2))}"
+            def _r():
+                return f"{G('damage')}{self.value(m.group(1))} {G('put', forms={'verb'})} {self.np(m.group(2))}"
+            yield _r
         # life
         m = re.fullmatch(rf"({verb('gain')}|{verb('lose', 'loses')}) (\w+) life", s)
         if m and num(m.group(2)):
-            sign = "+" if m.group(1).startswith("gain") else "-"
-            return f"{G('life')}{sign}{num(m.group(2))}" if subject else f"{G('you')} {G('life')}{sign}{num(m.group(2))}"
+            def _r():
+                sign = "+" if m.group(1).startswith("gain") else "-"
+                return f"{G('life')}{sign}{num(m.group(2))}" if subject else f"{G('you')} {G('life')}{sign}{num(m.group(2))}"
+            yield _r
         m = re.fullmatch(rf"({verb('gain')}|{verb('lose', 'loses')}) life equal to (.+)", s)
         if m:
-            sign = "+" if m.group(1).startswith("gain") else "-"
-            self.pending.append(f"X {O('bind')} {self.value(m.group(2))}")
-            return f"{G('life')}{sign}X" if subject else f"{G('you')} {G('life')}{sign}X"
+            def _r():
+                sign = "+" if m.group(1).startswith("gain") else "-"
+                self.pending.append(f"X {O('bind')} {self.value(m.group(2))}")
+                return f"{G('life')}{sign}X" if subject else f"{G('you')} {G('life')}{sign}X"
+            yield _r
         # amount verbs: draw / discard / mill / surveil / scry / empower
         m = re.fullmatch(r"(\w+(?: \w+)?) (a|an|one|two|three|four|five|six|seven|eight|X|\d+) (cards?)", s)
         if m:
-            g = self._verb_glyph(m.group(1), third)
-            if g is not None:
-                return f"{g}{num(m.group(2))}"
+            def _r():
+                g = self._verb_glyph(m.group(1), third)
+                if g is not None:
+                    return f"{g}{num(m.group(2))}"
+            yield _r
         m = re.fullmatch(r"(\w+(?: \w+)?) (X|\d+)", s)
         if m:
-            g = self._verb_glyph(m.group(1), third)
-            if g is not None and self.v.g.lookup[g].syntax.get("args") == ["amount"]:
-                return f"{g}{m.group(2)}"
+            def _r():
+                g = self._verb_glyph(m.group(1), third)
+                if g is not None and self.v.g.lookup[g].syntax.get("args") == ["amount"]:
+                    return f"{g}{m.group(2)}"
+            yield _r
         m = re.fullmatch(r"(draw|draws) cards equal to (.+)", s)
         if m:
-            self.pending.append(f"X {O('bind')} {self.value(m.group(2))}")
-            return f"{G('draw', forms={'verb'})}X"
+            def _r():
+                self.pending.append(f"X {O('bind')} {self.value(m.group(2))}")
+                return f"{G('draw', forms={'verb'})}X"
+            yield _r
         m = re.fullmatch(r"(draw|draws) a card for each (.+)", s)
         if m:
-            return f"{G('draw', forms={'verb'})} {O('count')}{self.np(m.group(2))}"
+            def _r():
+                return f"{G('draw', forms={'verb'})} {O('count')}{self.np(m.group(2))}"
+            yield _r
         m = re.fullmatch(r"(discard|discards) (your|their) hand", s)
         if m:
-            return f"{G('discard', forms={'verb'})}{G('hand')}{G('you') if m.group(2) == 'your' else ''}"
+            def _r():
+                return f"{G('discard', forms={'verb'})}{G('hand')}{G('you') if m.group(2) == 'your' else ''}"
+            yield _r
         # zero-argument verbs
         g = self._verb_glyph(s, third)
         if g is not None and not self.v.g.lookup[g].syntax.get("args"):
-            return g
+            def _r():
+                return g
+            yield _r
         if s.lower() in ("shuffle", "shuffles"):
-            return G("shuffle", forms={"verb"})
+            def _r():
+                return G("shuffle", forms={"verb"})
+            yield _r
         # create tokens
         m = re.fullmatch(rf"{verb('create')} (.+)", s)
         if m:
-            return self.create(m.group(1))
+            def _r():
+                return self.create(m.group(1))
+            yield _r
         # put counters
         m = re.fullmatch(r"(?:put|puts) (a|an|one|two|three|four|X|\d+) (.+?) counters? on (.+)", s)
         if m:
-            n = num(m.group(1))
-            return f"{'' if n == '1' else n}{self.counter(m.group(2))} {G('put', forms={'verb'})} {self.np(m.group(3))}"
+            def _r():
+                n = num(m.group(1))
+                return f"{'' if n == '1' else n}{self.counter(m.group(2))} {G('put', forms={'verb'})} {self.np(m.group(3))}"
+            yield _r
         m = re.fullmatch(r"(?:put|puts) (.+?) (onto the battlefield.*|into (?:your|their|its owner's) (?:hand|graveyard).*"
                          r"|on (?:top|the bottom) of (?:your|their|its owner's) library)", s)
         if m:
-            obj = self.np(m.group(1))
-            return f"{obj} {G('put', forms={'verb'})} {self.destination(m.group(2))}"
+            def _r():
+                obj = self.np(m.group(1))
+                return f"{obj} {G('put', forms={'verb'})} {self.destination(m.group(2))}"
+            yield _r
         # return / exile / destroy / sacrifice / tap / untap / counter / fight
         m = re.fullmatch(r"return (.+?) (to (?:the battlefield|its owner's hand|your hand|their owner's hand).*)", s)
         if m:
-            return f"{self.np(m.group(1))} {G('put', forms={'verb'})} {self.destination(m.group(2))}"
+            def _r():
+                return f"{self.np(m.group(1))} {G('put', forms={'verb'})} {self.destination(m.group(2))}"
+            yield _r
         m = re.fullmatch(rf"{verb('exile')} (.+)", s)
         if m:
-            return f"{self.np(m.group(1))} {G('put', forms={'verb'})} {G('exile', kinds={'zone'})}"
+            def _r():
+                return f"{self.np(m.group(1))} {G('put', forms={'verb'})} {G('exile', kinds={'zone'})}"
+            yield _r
         for word in ("destroy", "sacrifice", "tap", "untap", "counter", "fight", "copy", "assimilate", "behold",
                      "reveal", "look at", "discard"):
             m = re.fullmatch(rf"{verb(word, 'looks at' if word == 'look at' else None)} (.+)", s)
             if m:
-                glyph = self.G(word, kinds={"verb"}, forms={"verb"})
-                if word == "discard" and re.fullmatch(r"(a|an|one|\w+) cards?", m.group(1)):
-                    raise NoParse("discard n cards")
-                return f"{glyph} {self.np(m.group(1))}"
+                def _r(word=word, m=m):
+                    glyph = self.G(word, kinds={"verb"}, forms={"verb"})
+                    if word == "discard" and re.fullmatch(r"(a|an|one|\w+) cards?", m.group(1)):
+                        raise NoParse("discard n cards")
+                    return f"{glyph} {self.np(m.group(1))}"
+                yield _r
         m = re.fullmatch(r"gain control of (.+)", s)
         if m:
-            return f"{G('you') if not subject else ''} {G('gain control of', forms={'verb'})} {self.np(m.group(1))}".strip()
+            def _r():
+                return f"{G('you') if not subject else ''} {G('gain control of', forms={'verb'})} {self.np(m.group(1))}".strip()
+            yield _r
         m = re.fullmatch(rf"{verb('add')} (.+)", s)
         if m:
-            return self.add_mana(m.group(1))
+            def _r():
+                return self.add_mana(m.group(1))
+            yield _r
         m = re.fullmatch(r"search (your|their) library for (.+)", s)
         if m:
-            who = G("you") if m.group(1) == "your" else O("that")
-            return f"{G('search', forms={'verb'})}{G('library')}{who} {self.np(m.group(2))}"
+            def _r():
+                who = G("you") if m.group(1) == "your" else O("that")
+                return f"{G('search', forms={'verb'})}{G('library')}{who} {self.np(m.group(2))}"
+            yield _r
         m = re.fullmatch(rf"{verb('pay')} ({MANA})", s)
         if m:
-            return f"{G('pay', forms={'verb'})}{m.group(1)}"
+            def _r():
+                return f"{G('pay', forms={'verb'})}{m.group(1)}"
+            yield _r
         m = re.fullmatch(rf"{verb('pay')} (\w+) life", s)
         if m and num(m.group(1)):
-            return f"{G('pay', forms={'verb'})}{G('life')}{num(m.group(1))}"
+            def _r():
+                return f"{G('pay', forms={'verb'})}{G('life')}{num(m.group(1))}"
+            yield _r
         # restrictions
         m = re.fullmatch(r"can't block", s)
         if m:
-            return O("not") + G("block", forms={"verb"})
+            def _r():
+                return O("not") + G("block", forms={"verb"})
+            yield _r
         m = re.fullmatch(r"can't attack( alone)?", s)
         if m:
-            return O("not") + G("attack", forms={"verb"}) + (G("alone") if m.group(1) else "")
+            def _r():
+                return O("not") + G("attack", forms={"verb"}) + (G("alone") if m.group(1) else "")
+            yield _r
         m = re.fullmatch(r"can't be blocked(?: by (.+))?", s)
         if m:
-            out = O("not") + G("block", forms={"verb"}) + O("passive")
-            return out + (f" {self.np(m.group(1))}" if m.group(1) else "")
+            def _r():
+                out = O("not") + G("block", forms={"verb"}) + O("passive")
+                return out + (f" {self.np(m.group(1))}" if m.group(1) else "")
+            yield _r
         m = re.fullmatch(r"can't be countered", s)
         if m:
-            return O("not") + G("counter", kinds={"verb"}, forms={"verb"})
+            def _r():
+                return O("not") + G("counter", kinds={"verb"}, forms={"verb"})
+            yield _r
         m = re.fullmatch(rf"{verb('enter')} (tapped|prepared|untapped)", s)
         if m:
-            st = {"tapped": G("tap"), "prepared": G("prepared", forms={"ed"}), "untapped": O("not") + G("tap")}
-            return G("enter") + st[m.group(1)]
+            def _r():
+                st = {"tapped": G("tap"), "prepared": G("prepared", forms={"ed"}), "untapped": O("not") + G("tap")}
+                return G("enter") + st[m.group(1)]
+            yield _r
         m = re.fullmatch(rf"{verb('enter')} with (a|an|one|two|three|X|\d+) (?:additional )?(.+?) counters? on (?:it|them|her|him)", s)
         if m:
-            n = num(m.group(1))
-            return f"{G('enter')}{'' if n == '1' else n}{self.counter(m.group(2))}"
+            def _r():
+                n = num(m.group(1))
+                return f"{G('enter')}{'' if n == '1' else n}{self.counter(m.group(2))}"
+            yield _r
         m = re.fullmatch(rf"{verb('become')} prepared", s)
         if m:
-            return G("prepared", forms={"ed"})
+            def _r():
+                return G("prepared", forms={"ed"})
+            yield _r
         m = re.fullmatch(rf"{verb('become')} a copy of (.+)", s)
         if m:
-            return f"{G('copy', forms={'verb'})} {self.np(m.group(1))}"
+            def _r():
+                return f"{G('copy', forms={'verb'})} {self.np(m.group(1))}"
+            yield _r
         m = re.fullmatch(rf"{verb('cost')} ({MANA}) (less|more) to cast", s)
         if m:
-            g = G("cost less" if m.group(2) == "less" else "cost more", forms={"verb"})
-            return f"{g}{m.group(1)}"
-        raise NoParse(f"verb phrase {s!r}")
+            def _r():
+                g = G("cost less" if m.group(2) == "less" else "cost more", forms={"verb"})
+                return f"{g}{m.group(1)}"
+            yield _r
 
     def _verb_glyph(self, w: str, third: bool) -> str | None:
         return self.v.sym(w, kinds={"verb"}, forms={"s"} if third else {"verb"}) \

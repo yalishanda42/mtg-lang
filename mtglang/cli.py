@@ -136,6 +136,23 @@ def cmd_eval_en(args) -> int:
     return 0
 
 
+def cmd_eval_parse(args) -> int:
+    from mtglang.evalparse import evaluate, summary, write_report
+    results = evaluate(Path(args.root), sets=args.set or None)
+    s = summary(results)
+    n = s["lines"] or 1
+    print(f"gold {s['gold']}/{s['lines']} ({100 * s['gold'] / n:.1f}%) — round trip {s['roundtrip']}/{s['lines']} "
+          f"({100 * s['roundtrip'] / n:.1f}%) — headers {s['headers'][0]}/{s['headers'][1]}")
+    d, h = s["dev"], s["holdout"]
+    print(f"  dev {d[0]}/{d[1]}   holdout {h[0]}/{h[1]} (round trip {s['holdout_roundtrip']})")
+    for code, (ok, k) in s["by_set"].items():
+        print(f"  {code}: {ok}/{k}")
+    for cause, k in s["by_cause"].items():
+        print(f"  {k:5}  {cause}")
+    print(f"wrote {write_report(results, Path(args.out))}")
+    return 0
+
+
 def cmd_ortho(args) -> int:
     try:
         return _ortho(args)
@@ -245,6 +262,11 @@ def build_parser() -> argparse.ArgumentParser:
     ee.add_argument("--set", action="append", choices=list(scryfall.SETS))
     ee.add_argument("--out", default="build")
     ee.set_defaults(func=cmd_eval_en)
+    ep = sub.add_parser("eval-parse", help="parse Oracle English into ASTs and compare with the card files")
+    ep.add_argument("--root", default=".")
+    ep.add_argument("--set", action="append", choices=list(scryfall.SETS))
+    ep.add_argument("--out", default="build")
+    ep.set_defaults(func=cmd_eval_parse)
     o = sub.add_parser("ortho", help="convert modern Bulgarian to Ivanchev (pre-1945) spelling, offline")
     o.add_argument("text", nargs="?", help="text to convert (default: read stdin)")
     o.add_argument("--root", default=".")
