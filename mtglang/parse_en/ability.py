@@ -165,7 +165,8 @@ class LineTranslator(PhraseMixin, SentenceMixin):
     def triggered(self, word: str, s: str) -> str:
         O, R = self.v.O, self.v.R
         if word == "At":
-            m = re.fullmatch(r"the beginning of (.+?), (.+)", s)
+            begin = self.v.word("begin")                      # "at the beginning of"
+            m = re.fullmatch(rf"{re.escape(begin.split(' ', 1)[1])} (.+?), (.+)", s)
             if not m:
                 raise NoParse("at the beginning")
             event, rest = self.beginning(m.group(1)), m.group(2)

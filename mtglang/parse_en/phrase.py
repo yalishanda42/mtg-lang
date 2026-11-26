@@ -204,22 +204,25 @@ class PhraseMixin:
 
     def _post_one(self, s: str):
         O, G = self.v.O, self.G
+        T = re.escape(self.v.word("target"))
+        GE, LE = re.escape(self.v.word("at_least", "prep")), re.escape(self.v.word("at_most", "prep"))
+        EQ = self.v.W("equal to", kinds={"comparison"})
         rules = [
             (r"you control", lambda m: G("control", forms={"verb"}) + G("you")),
             (r"you don't control", lambda m: O("not") + G("control", forms={"verb"}) + G("you")),
             (r"(?:an opponent controls|your opponents control|opponents control)",
              lambda m: G("control", forms={"verb"}) + G("opponent")),
-            (r"target (player|opponent) controls", lambda m: G("control", forms={"verb"}) + O("target") + G(m.group(1))),
+            (rf"{T} (player|opponent) controls", lambda m: G("control", forms={"verb"}) + O("target") + G(m.group(1))),
             (r"(?:that player|they) controls?", lambda m: G("control", forms={"verb"}) + O("that")),
             (r"you own", lambda m: G("own", forms={"verb"}) + G("you")),
             (r"from the top of your library", lambda m: G("top") + G("library") + G("you")),
             (r"(?:from|in) your (graveyard|hand|library)", lambda m: G(m.group(1)) + G("you")),
             (r"(?:from|in) (?:a|all) (graveyards?)", lambda m: G("graveyard")),
             (r"in graveyards", lambda m: G("graveyard")),
-            (r"with (power|toughness|mana value) (\d+|X) or (greater|less)",
-             lambda m: f"{G(m.group(1))} {O('at_least') if m.group(3) == 'greater' else O('at_most')} {m.group(2)}"),
+            (rf"with (power|toughness|mana value) (\d+|X) ({GE}|{LE})",
+             lambda m: f"{G(m.group(1))} {O('at_least') if re.fullmatch(GE, m.group(3)) else O('at_most')} {m.group(2)}"),
             (r"with (power|toughness|mana value) (?:less than or equal to|equal to) (.+?)(?=$| with | from )",
-             lambda m: f"{G(m.group(1))} {'≤' if 'less' in m.group(0) else '='} {self.value(m.group(2))}"),
+             lambda m: f"{G(m.group(1))} {O('at_most') if 'less' in m.group(0) else EQ} {self.value(m.group(2))}"),
             (r"with (?:a|one or more) \+1/\+1 counters? on (?:it|them)", lambda m: G("counter") + "+1/+1"),
             (r"with (?:a counter|counters) on (?:it|them)", lambda m: G("counter")),
             (r"that's (\w+) or (\w+)", lambda m: or_join([self.color(m.group(1)) or "", self.color(m.group(2)) or ""],
@@ -276,7 +279,7 @@ class PhraseMixin:
         m = re.fullmatch(r"(\w+) or more (.+)", s)
         if m and num(m.group(1)):
             return f"{O('at_least')}{num(m.group(1))}{self.np(m.group(2))}"
-        if low == "any target":
+        if low == f"any {self.v.word('target').lower()}":
             self.last_self = False
             return O("target")
         self.last_self = False
@@ -284,46 +287,52 @@ class PhraseMixin:
         pre, filters = "", []
         i = 0
         lw = [w.lower() for w in words]
+        V = self.v
+        T = V.word("target").lower()                        # one vocabulary: quantifier words from lex.en
+        EACH, ALL = V.word("each").lower(), V.word("each", "pl").lower()
+        UPTO = V.word("at_most").lower().split()
+        ANOTHER, OTHER = V.word("other").lower(), V.word("other", "adj").lower()
+        n_up = len(UPTO)
         # quantifiers
-        if lw[:4] == ["each", "of", "one", "or"] and len(lw) > 6 and lw[5] == "target":
+        if lw[:4] == [EACH, "of", "one", "or"] and len(lw) > 6 and lw[5] == T:
             pre, i = f"{O('each')}(1 {O('or')} {num(lw[4])}){O('target')}", 6
-        elif lw[:2] == ["one", "or"] and len(lw) > 3 and lw[3] == "target":
+        elif lw[:2] == ["one", "or"] and len(lw) > 3 and lw[3] == T:
             pre, i = f"(1 {O('or')} {num(lw[2])}){O('target')}", 4
-        elif lw[:2] == ["up", "to"] and len(lw) > 2 and num(lw[2]):
-            pre, i = f"{O('at_most')}{num(lw[2])}", 3
-            if i < len(lw) and lw[i] in ("other", "another"):
+        elif lw[:n_up] == UPTO and len(lw) > n_up and num(lw[n_up]):
+            pre, i = f"{O('at_most')}{num(lw[n_up])}", n_up + 1
+            if i < len(lw) and lw[i] in (OTHER, ANOTHER):
                 filters.append(O("other") + O("self"))
                 i += 1
-            if i < len(lw) and lw[i] == "target":
+            if i < len(lw) and lw[i] == T:
                 pre += O("target")
                 i += 1
-        elif lw[0] == "another" and len(lw) > 1 and lw[1] == "target":
+        elif lw[0] == ANOTHER and len(lw) > 1 and lw[1] == T:
             pre, i = O("target"), 2
             filters.append(O("other") + O("self"))
-        elif lw[0] == "target":
+        elif lw[0] == T:
             pre, i = O("target"), 1
-        elif lw[0] in ("each", "all") and len(lw) > 1:
+        elif lw[0] in (EACH, ALL) and len(lw) > 1:
             pre, i = O("each"), 1
-            if lw[1] in ("other",):
+            if lw[1] in (OTHER,):
                 filters.append(O("other") + O("self"))
                 i = 2
         elif lw[0] in ("a", "an", "one") and len(lw) > 1:
             i = 1
-            if lw[1] == "other" or lw[1] == "another":
+            if lw[1] in (OTHER, ANOTHER):
                 filters.append(O("other") + O("self"))
                 i = 2
-        elif lw[0] == "another" and len(lw) > 1:
+        elif lw[0] == ANOTHER and len(lw) > 1:
             i = 1
             filters.append(O("other") + O("self"))
-        elif lw[0] == "other" and len(lw) > 1:
+        elif lw[0] == OTHER and len(lw) > 1:
             i = 1
             filters.append(O("other") + O("self"))
         elif num(words[0]) and len(lw) > 1:
             pre, i = num(words[0]), 1
-            if i < len(lw) and lw[i] == "target":
+            if i < len(lw) and lw[i] == T:
                 pre += O("target")
                 i += 1
-        if i < len(lw) and lw[i] in ("other",) and not filters:
+        if i < len(lw) and lw[i] in (OTHER,) and not filters:
             filters.append(O("other") + O("self"))
             i += 1
         # players
@@ -386,7 +395,8 @@ class PhraseMixin:
         n = num(s)
         if n is not None and s.lower() not in ("a", "an"):
             return n
-        m = re.fullmatch(r"the number of (creature|card|basic land|planeswalker|land) types among (.+)", s)
+        NUMBER_OF = re.escape(self.v.word("count"))
+        m = re.fullmatch(rf"{NUMBER_OF} (creature|card|basic land|planeswalker|land) types among (.+)", s)
         if m:
             pre = {"card": self.G("card"), "basic land": self.G("basic")}.get(m.group(1), "")
             return f"{self.v.O('count')}{self.v.O('types')}{pre} {self.np(m.group(2))}"
@@ -394,7 +404,7 @@ class PhraseMixin:
         if m:
             agg = self.v.W(m.group(1), kinds={"prefix"}, forms={"adj"})
             return f"{agg}{self.G(m.group(2))} {self.np(m.group(3))}"
-        m = re.fullmatch(r"the number of (.+)", s)
+        m = re.fullmatch(rf"{NUMBER_OF} (.+)", s)
         if m:
             inner = m.group(1)
             dm = re.fullmatch(r"differently named (.+)", inner)

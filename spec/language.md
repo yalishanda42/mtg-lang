@@ -371,7 +371,9 @@ Oracle line ─normalize─► line shape ─► sentences ─► clauses / phra
 ```
 
 - **Words come from the glossary.** `EnVocab` indexes every `lex.en` form, keyword `oracle` and name, so a new
-  symbol with English words is understood wherever its syntax kind is already handled. Multi-word patterns that
+  symbol with English words is understood wherever its syntax kind is already handled. Operator words (*target*,
+  *each/all*, *up to*, *another*, *may*, *if you do*, *as long as*, *the number of*, *or greater/less* …) are read
+  with `EnVocab.word(op, key)`: rename one in the glossary and the parser and the English renderer both follow. Multi-word patterns that
   are no single symbol's words ("until end of turn", "where X is", "If you do") live in the parser. Which subtypes
   are creature, land or planeswalker types comes from Scryfall type lines (`Klingon` → `♞«Klingon»`).
 - **The parser writes notation**, and `semparse` builds the AST, so the result has exactly the shape of a

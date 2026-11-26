@@ -75,11 +75,6 @@ def test_keyword_with_filter():
     assert_line("fra/awaken-the-inferno", k=1)      # Basic landcycling {2}
 
 
-def test_name_beats_symbol_words():
-    from mtglang import ast as A
-    hits = vocab().match("Blood Crypt enters".split(), 0)
-    assert isinstance(hits[0].ref, A.NameRef) and hits[0].ref.key == "Blood Crypt"
-
 
 def test_normalises_quotes_and_reminders():
     from mtglang.parse_en import tokenize_en
@@ -321,3 +316,28 @@ def test_ability_costs_less():
 
 def test_once_during_each_turn():
     assert_line("trk/zefram-cochrane-warp-pioneer", k=1)  # Once during each of your turns, you may cast …
+
+
+# ---------------------------------------------------------------- final review
+
+def test_parser_reads_symbol_words_from_glossary(tmp_path):
+    """One English vocabulary: renaming ◎'s word in the glossary changes what the parser accepts."""
+    import re
+    import shutil
+    from mtglang.evalparse import canon
+    from mtglang.parse_en import CardCtx, EnVocab, parse_line
+    shutil.copytree(ROOT / "glossary", tmp_path / "glossary")
+    p = tmp_path / "glossary" / "symbols.yaml"
+    s = p.read_text()
+    line = next(l for l in s.splitlines() if l.startswith("- {glyph: ◎,"))
+    p.write_text(s.replace(line, re.sub(r"lex: \{en: \{word: target\b", "lex: {en: {word: chosen", line)))
+    g2 = load_glossary(tmp_path / "glossary")
+    v2 = EnVocab(g2, snap())
+    ctx = CardCtx.of(card("fra/unsummon"), 0, v2)
+    got = parse_line("Return chosen creature to its owner's hand.", ctx, v2)
+    _, want = parsed_line("fra/unsummon")
+    assert canon(got) == canon(want)
+
+
+def test_own_multiword_name_is_self():
+    assert_line("fra/cast-away-doubt", k=0)          # Draw two cards. Cast Away Doubt deals 2 damage to each player.

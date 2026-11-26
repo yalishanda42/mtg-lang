@@ -32,7 +32,7 @@ class SentenceMixin:
         out: list[str] = []
         for p in parts:
             self.pending = []
-            m = re.fullmatch(r"Spend this mana only to (.+?)\.?", p)
+            m = re.fullmatch(rf"{re.escape(self.v.word('restrict'))} (.+?)\.?", p, re.I)
             if m and out:                         # a restriction on the mana just added: same sentence
                 out[-1] += f" {self.v.O('restrict')} {self.vp(m.group(1), third=False)}"
                 continue
@@ -70,7 +70,7 @@ class SentenceMixin:
         m = re.fullmatch(r"During your turn, (.+)", s)
         if m:
             return f"{self.chain(m.group(1))} {O('while')} {self.G('turn')}{self.G('you')}"
-        m = re.fullmatch(r"(.+) as long as (.+)", s)
+        m = re.fullmatch(rf"(.+) {re.escape(self.v.word('while'))} (.+)", s)
         if m:
             try:
                 return f"{self.chain(m.group(1))} {O('while')} {self.condition(m.group(2))}"
@@ -80,7 +80,7 @@ class SentenceMixin:
         if m and self.is_self(m.group(1)):
             g = self.G("cost less" if m.group(3) == "less" else "cost more", forms={"verb"})
             return f"{self.condition(m.group(4))} {O('if')} {O('self')} {g}{m.group(2)}"
-        m = re.fullmatch(r"(.+) at the beginning of the next end step", s)
+        m = re.fullmatch(rf"(.+) {re.escape(self.v.word('begin'))} the {re.escape(self.v.word('next'))} end step", s)
         if m:
             return f"({O('begin')}{O('next')}{self.G('end step')} {self.v.R('implies')} {self.chain(m.group(1))})"
         m = re.fullmatch(r"As an additional cost to cast this spell, (.+)", s)
@@ -102,10 +102,12 @@ class SentenceMixin:
         if m:
             return self.limits(m.group(1))
         instead = self.v.g.symbols[self.v.ops["replace"]].lex["en"]["word"]
-        m = re.fullmatch(r"If (?:you|they) do, (.+)", s)
+        did = re.escape(self.v.word("did")).replace("you", "(?:you|they)")
+        didnt = re.escape(self.v.word("didnt")).replace("you", "(?:you|they)").replace("don't", "(?:don't|can't|didn't)")
+        m = re.fullmatch(rf"{did}, (.+)", s, re.I)
         if m:
             return f"{O('did')} {O('if')} {self.chain(m.group(1))}"
-        m = re.fullmatch(r"If (?:you|they) (?:don't|can't|didn't), (.+)", s)
+        m = re.fullmatch(rf"{didnt}, (.+)", s, re.I)
         if m:
             return f"{O('didnt')} {O('if')} {self.chain(m.group(1))}"
         m = re.fullmatch(rf"If (.+?) would (.+?), (.+) {instead}", s)
@@ -221,7 +223,7 @@ class SentenceMixin:
             return f"{O('count')}{G('card')}[{G(m.group(4))}{who}] {O('at_least')} {num(m.group(1))}"
         m = re.fullmatch(r"you have no cards in (?:your )?(hand|graveyard|library)", s)
         if m:
-            return f"{O('count')}{G('card')}[{G(m.group(1))}{G('you')}] = 0"
+            return f"{O('count')}{G('card')}[{G(m.group(1))}{G('you')}] {self.v.W('equal to', kinds={'comparison'})} 0"
         m = re.fullmatch(r"your life total is (\w+) or (less|greater)", s)
         if m and num(m.group(1)):
             cmp_ = O("at_most") if m.group(2) == "less" else O("at_least")
@@ -256,15 +258,17 @@ class SentenceMixin:
         m = re.fullmatch(r"you cast (it|him|her)", s)
         if m:
             return f"{G('you')} {G('cast', forms={'verb'})}{O('self')}"
-        m = re.fullmatch(r"(.+?)'s? (power|toughness|mana value) (?:is|was) (\w+) or (greater|less)", s)
+        GE, LE = self.v.word("at_least", "prep"), self.v.word("at_most", "prep")
+        CMP = f"({re.escape(GE)}|{re.escape(LE)})"
+        m = re.fullmatch(rf"(.+?)'s? (power|toughness|mana value) (?:is|was) (\w+) {CMP}", s)
         if m and num(m.group(3)):
             who = O("that") if m.group(1).lower() in ("that permanent", "that creature", "its", "it") else \
                 self.np(m.group(1), role="subject")
-            cmp_ = O("at_least") if m.group(4) == "greater" else O("at_most")
+            cmp_ = O("at_least") if m.group(4) == GE else O("at_most")
             return f"{who}{G(m.group(2))} {cmp_} {num(m.group(3))}"
-        m = re.fullmatch(r"(her|his|its) (power|toughness) is (\w+) or (greater|less)", s)
+        m = re.fullmatch(rf"(her|his|its) (power|toughness) is (\w+) {CMP}", s)
         if m and num(m.group(3)):
-            cmp_ = O("at_least") if m.group(4) == "greater" else O("at_most")
+            cmp_ = O("at_least") if m.group(4) == GE else O("at_most")
             who = O("self") if self.last_self else O("that")
             return f"{who}{G(m.group(2))} {cmp_} {num(m.group(3))}"
         m = re.fullmatch(r"you control (.+)", s)
@@ -365,7 +369,7 @@ class SentenceMixin:
 
     def _clause(self, s: str, shared: bool) -> str:
         O, G = self.v.O, self.G
-        m = re.fullmatch(r"you may (.+)", s, re.I)
+        m = re.fullmatch(rf"you {re.escape(self.v.word('may'))} (.+)", s, re.I)
         if m:
             return f"{G('you')} {O('may')} {self.vp(m.group(1), third=False)}"
         # imperative / shared-subject verb phrase

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 
 from mtglang import ast as A
 from mtglang.glossary import Glossary
@@ -25,13 +24,6 @@ def normalize_en(text: str) -> str:
 
 def tokenize_en(text: str) -> list[str]:
     return _TOKEN.findall(normalize_en(text))
-
-
-@dataclass(frozen=True)
-class Hit:
-    end: int                      # index after the last matched word
-    ref: A.SymRef | A.NameRef
-    form: str                     # the lex.en key that matched ("noun", "pl", "verb", "oracle", "name" …)
 
 
 _TYPE_LINE_KINDS = ("type", "object")
@@ -95,20 +87,6 @@ class EnVocab:
                     break
         return out
 
-    def match(self, words: list[str], i: int, kinds: set[str] | None = None) -> list[Hit]:
-        """Every entry whose words start at ``words[i]``, longest first; at equal length names come first."""
-        out: list[Hit] = []
-        for n in range(min(self.max_len, len(words) - i), 0, -1):
-            chunk = tuple(words[i:i + n])
-            key = self.names.get(chunk)
-            if key is not None and kinds is None:
-                out.append(Hit(i + n, A.NameRef(key), "name"))
-            for idx, form in self.forms.get(tuple(w.lower() for w in chunk), ()):
-                s = self.g.symbols[idx]
-                if kinds is None or s.syntax.get("kind") in kinds:
-                    out.append(Hit(i + n, A.SymRef(idx, s.glyph), form))
-        return out
-
     def sym(self, phrase: str, kinds: set[str] | None = None, forms: set[str] | None = None) -> str | None:
         """Glyph of the symbol whose English word is ``phrase`` (case-insensitive), or None."""
         for idx, form in self.forms.get(tuple(phrase.lower().split()), ()):
@@ -131,6 +109,13 @@ class EnVocab:
     def sym_glyph_kind(self, glyph: str) -> str | None:
         s = self.g.lookup.get(glyph)
         return s.syntax.get("kind") if s is not None else None
+
+    def word(self, op: str, key: str = "word") -> str:
+        """English word of the symbol whose syntax op is ``op`` (from ``lex.en``): the parser's one vocabulary."""
+        w = (self.g.symbols[self.ops[op]].lex.get("en") or {}).get(key)
+        if not w:
+            raise NoParse(f"no lex.en.{key} for op {op!r}")
+        return w
 
     def R(self, role: str) -> str:
         return self.g.role(role).glyph
