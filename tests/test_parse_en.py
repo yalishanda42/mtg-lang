@@ -283,3 +283,41 @@ def test_choose_target_sentence():
     t = LineTranslator(CardCtx.of(card("fra/unsummon"), 0, vocab()), vocab())
     t.pending = []
     assert t.sentence("Choose target creature") == f"{vocab().O('choose')} {vocab().O('target')}{vocab().W('creature')}"
+
+
+# ---------------------------------------------------------------- iteration 3
+
+def test_tapped_token():
+    assert_line("trk/sela-tal-shiar-paradox", k=1)  # … create a tapped 2/2 black Romulan creature token.
+
+
+def test_named_land_token_with_ability():
+    assert_line("trk/saurian-explorer", k=1)        # {6}: Create a tapped Planet land token named New Planet with "…"
+
+
+def test_legendary_named_token():
+    assert_line("trk/captain-jonathan-archer", k=0)  # … create Porthos, a legendary 1/1 green Dog creature token.
+
+
+def test_types_among_value():
+    assert_line("trk/captain-jonathan-archer", k=1)  # … where X is the number of creature types among non-Borg creatures …
+
+
+def test_unless_clause_condition():
+    assert_line("fra/icy-reception", k=1)           # … unless its controller pays {3}.
+
+
+def test_opponent_loyalty_event():
+    assert_line("fra/gideon-the-oathless", k=2)     # Whenever an opponent activates a loyalty ability, …
+
+
+def test_additional_cost():
+    assert_line("fra/silence-the-echo", k=0)        # As an additional cost to cast this spell, sacrifice … or pay {3}.
+
+
+def test_ability_costs_less():
+    assert_line("trk/suus-mahna-practitioner", k=0)  # … This ability costs {X} less to activate, where X is …
+
+
+def test_once_during_each_turn():
+    assert_line("trk/zefram-cochrane-warp-pioneer", k=1)  # Once during each of your turns, you may cast …

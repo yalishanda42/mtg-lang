@@ -360,3 +360,33 @@ plural `all` subject is definite (*тварите, които владееш*). 
 perfective, `part`/`part_pl`, `pasv*`, `state`/`state_pl`). Output is modern Bulgarian; the Ivanchev spelling is
 `to_ivanchev` over each finished line. Coverage grows from the sample in `data/bg-sample.txt`.
 
+## 16. Parsing English
+
+`mtglang/parse_en/` turns English Oracle text into the semantic AST, the reverse of §15. Together with the
+realizers this makes the AST a hub: `mtglang convert` reads a card's English and writes any registered output.
+
+```
+Oracle line ─normalize─► line shape ─► sentences ─► clauses / phrases ─► notation ─semparse─► AST
+              (reminders stripped)   (keywords, ⇒, :, •, §n ▸, label ▸)
+```
+
+- **Words come from the glossary.** `EnVocab` indexes every `lex.en` form, keyword `oracle` and name, so a new
+  symbol with English words is understood wherever its syntax kind is already handled. Multi-word patterns that
+  are no single symbol's words ("until end of turn", "where X is", "If you do") live in the parser. Which subtypes
+  are creature, land or planeswalker types comes from Scryfall type lines (`Klingon` → `♞«Klingon»`).
+- **The parser writes notation**, and `semparse` builds the AST, so the result has exactly the shape of a
+  hand-written card. Glyphs are looked up by English word, syntax `op` or role, never written into the code.
+- **Notation order matters in one place:** in a filter, control, owner and zone conditions come first.
+  `[≠◈ ⚑●]` reads as ≠ (◈⚑) ●, not "other, you control".
+- **Pronouns:** *it / he / she* after a mention of the card itself become `◈`, otherwise `☞`. Failed parse
+  attempts never change what *it* refers to.
+- **Never guess:** a line no rule covers raises `NoParse`. `parse_card` keeps it out of the AST and reports it,
+  and `convert` prints `⟦unparsed: …⟧` in its place.
+
+`mtglang eval-parse` compares each parsed line with the card file's line. *Gold* means the same AST, ignoring
+spelling-only fields (`paren`, `count_after`, `glued`, `juxtaposed`, `before`, `neg_first`, prefix forms, the
+type-line dash, `−`/`-`, the order of a filter's conditions and of an action's argument slots). *Round trip*
+means English → AST → English equals Oracle. Causes: `unparsed`, `wrong`, and from
+`data/eval-parse-accepted.yaml`: `equivalent:<id>` (two valid notations), `accepted`, `notation`. The 60 cards in
+`data/parse-holdout.txt` measure generalisation: 78.8% gold on the rule-building cards, 72.1% on held-out cards.
+

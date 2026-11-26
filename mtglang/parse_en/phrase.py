@@ -127,6 +127,12 @@ class PhraseMixin:
             body = m.group(3)
         items = split_list(body) if (" or " in body or "," in body) else [body]
         multi = len(items) > 1
+        if obj is not None and multi and any(it.lower() == "legendary" for it in items):
+            # "creature or legendary spell": a choice of characteristics of one object → a filter
+            alts = [self.G("legendary") if it.lower() == "legendary" else self.type_word(it) for it in items]
+            if None in alts:
+                raise NoParse(f"head list {body!r}")
+            return obj, filters + [or_join(alts, self.v.O("or"))]
         out = []
         for it in items:
             iw = it.split()
@@ -206,6 +212,7 @@ class PhraseMixin:
             (r"target (player|opponent) controls", lambda m: G("control", forms={"verb"}) + O("target") + G(m.group(1))),
             (r"(?:that player|they) controls?", lambda m: G("control", forms={"verb"}) + O("that")),
             (r"you own", lambda m: G("own", forms={"verb"}) + G("you")),
+            (r"from the top of your library", lambda m: G("top") + G("library") + G("you")),
             (r"(?:from|in) your (graveyard|hand|library)", lambda m: G(m.group(1)) + G("you")),
             (r"(?:from|in) (?:a|all) (graveyards?)", lambda m: G("graveyard")),
             (r"in graveyards", lambda m: G("graveyard")),
@@ -379,6 +386,14 @@ class PhraseMixin:
         n = num(s)
         if n is not None and s.lower() not in ("a", "an"):
             return n
+        m = re.fullmatch(r"the number of (creature|card|basic land|planeswalker|land) types among (.+)", s)
+        if m:
+            pre = {"card": self.G("card"), "basic land": self.G("basic")}.get(m.group(1), "")
+            return f"{self.v.O('count')}{self.v.O('types')}{pre} {self.np(m.group(2))}"
+        m = re.fullmatch(r"the (greatest|total) (power|toughness|mana value) among (.+)", s)
+        if m:
+            agg = self.v.W(m.group(1), kinds={"prefix"}, forms={"adj"})
+            return f"{agg}{self.G(m.group(2))} {self.np(m.group(3))}"
         m = re.fullmatch(r"the number of (.+)", s)
         if m:
             inner = m.group(1)

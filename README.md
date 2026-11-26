@@ -50,6 +50,8 @@ Run every command below from the repo root as `uv run mtglang <command>`. All co
 | `en` | Print a card rendered into English from its AST |
 | `eval-en` | Compare AST → English with Oracle text for every line; write a report |
 | `bg` | Print a card rendered into Bulgarian (pre-1945 Ivanchev spelling; `--modern` adds today's spelling) |
+| `convert` | Convert a card's English Oracle text into any output: notation, English, Bulgarian, AST |
+| `eval-parse` | Parse every Oracle line into an AST and compare it with the hand-written card files |
 
 ### `fetch`
 
@@ -222,4 +224,38 @@ the `bg` labels. The modern text is converted to the Ivanchev spelling with `mtg
 the sample in `data/bg-sample.txt`; those cards get a third, old-spelling card in the gallery.
 The gallery's start page is a showcase of that sample: one row per card, in three columns (original,
 MTG-Lang, Bulgarian in old spelling), with set coverage and the English match rate in the footer.
+
+### `convert` and `eval-parse`
+
+```sh
+uv run mtglang convert "Blood Crypt" --to bg        # also: --to mtgl | en | ast;  --modern with bg
+uv run mtglang eval-parse [--set fra] [--out build]
+```
+
+`convert` reads a card from the Scryfall snapshot (by name or `<set>/<slug>`) and parses its **English Oracle
+text** into the semantic AST (`mtglang/parse_en/`). Any output then renders that AST: `mtgl` (a card file
+body), `en`, `bg` (old spelling) or `ast` (JSON). The AST is the hub, so a new language only needs a realizer
+registered in `mtglang/convert.py` (`@register("<name>")`) and its words in the glossary (`lex.<lang>`). Lines
+the parser can't read show in place as `⟦unparsed: …⟧`. Nothing is guessed.
+
+The parser is rule-based. It writes notation from Oracle's templated phrasing, using the glossary's English
+words (`lex.en`, keyword `oracle`, `names.yaml`) and Scryfall type lines (which subtypes are creature or land
+types), then lets the notation parser build the AST. It never reads the card files.
+
+`eval-parse` parses every line and compares the AST with the hand-written card file (*gold*: same AST,
+ignoring spelling-only details such as parentheses, filter order and `−`/`-`), and English → AST → English
+with Oracle (*round trip*). It writes `build/eval-parse/` (HTML and JSON). 60 cards (`data/parse-holdout.txt`)
+were held out while the rules were written, to measure how well they generalise.
+
+| | gold (AST identical) | round trip |
+|---|---|---|
+| all 1242 ability lines | 971 (78.2%) | 633 (51.0%) |
+| rule-building cards (1131 lines) | 891 (78.8%) | |
+| held-out cards (111 lines) | 80 (72.1%) | 44 |
+| headers (617 faces) | 617 (100%) | |
+
+Round trip is capped by the English renderer (66.9% of lines from the hand-written ASTs) and only counts faces
+whose lines all parse. Work stopped after three improvement rounds, as agreed. The leftovers are the long tail:
+"this way" references, copies with exceptions, complex replacements and one-off constructs. A test keeps the
+gold count from dropping (`tests/eval_parse_baseline.json`).
 

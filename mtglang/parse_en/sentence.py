@@ -27,6 +27,7 @@ class SentenceMixin:
         text = text.strip()
         if text.endswith("."):
             text = text[:-1]
+        text = re.sub(r'\."(?= [A-Z])', '".', text)            # 'with "… color." Activate …' → two sentences
         parts = [p.strip() for p in split_top(text, ". ") if p.strip()]
         out: list[str] = []
         for p in parts:
@@ -82,6 +83,21 @@ class SentenceMixin:
         m = re.fullmatch(r"(.+) at the beginning of the next end step", s)
         if m:
             return f"({O('begin')}{O('next')}{self.G('end step')} {self.v.R('implies')} {self.chain(m.group(1))})"
+        m = re.fullmatch(r"As an additional cost to cast this spell, (.+)", s)
+        if m:
+            alts = [a.strip() for a in re.split(r" or (?=pay |sacrifice |discard |exile |behold |tap )", m.group(1))]
+            out = []
+            for a in alts:
+                pm = re.fullmatch(r"pay (\{[^}]+\}+)", a)
+                out.append(pm.group(1) if pm else self.vp(a, third=False))
+            return f"{self.G('additional cost')} " + f" {O('or')} ".join(out)
+        m = re.fullmatch(r"This ability costs (\{[^}]+\}) (less|more) to activate", s)
+        if m:
+            g = self.G("cost less" if m.group(2) == "less" else "cost more", forms={"verb"})
+            return f"{self.G('activate', forms={'verb'})} {g}{m.group(1)}"
+        m = re.fullmatch(r"Once during each of your turns, (.+)", s)
+        if m:
+            return f"{self.chain(m.group(1))} {O('at_most')}1{self.G('turn')}{self.G('you')}"
         m = re.fullmatch(r"Activate only (.+)", s)
         if m:
             return self.limits(m.group(1))
@@ -255,6 +271,10 @@ class SentenceMixin:
         if m:
             np_ = self.np(m.group(1))
             return O("exists") + self._add_filter(np_, G("control", forms={"verb"}) + G("you"))
+        try:
+            return self.clause(s)                 # "its controller pays {3}"
+        except NoParse:
+            pass
         m = re.fullmatch(r"this spell was kicked", s)
         if m:
             return O("self") + self.G("kicker", forms={"oracle"})
@@ -732,24 +752,35 @@ class SentenceMixin:
         raise NoParse(f"mana {s!r}")
 
     def create(self, s: str) -> str:
-        """'a 1/1 red Officer creature token' / 'two … tokens named Cadet' / 'a Treasure token'."""
+        """'a 1/1 red Officer creature token' / 'two tapped … tokens named Cadet with …' / 'Porthos, a legendary …'."""
         O, G = self.v.O, self.G
         make = G("create", forms={"verb"})
         tok = G("token")
-        m = re.fullmatch(r"(a|an|one|two|three|four|five|ten|X|\d+) (.+?) tokens?(?: named (.+?))?(?: with (.+))?", s)
+        each = ""
+        m = re.fullmatch(r"(.+?) for each (.+)", s)
+        if m and not m.group(1).endswith('"'):
+            s, each = m.group(1), f" {O('times')} {O('count')}{self.count_phrase(m.group(2))}"
+        lead_name = None
+        m = re.fullmatch(r"([A-Z][^,]+), (a .+)", s)
+        if m and self.v.name(m.group(1)) is not None:              # "Porthos, a legendary 1/1 green Dog …"
+            lead_name, s = m.group(1), m.group(2)
+        m = re.fullmatch(r"(a|an|one|two|three|four|five|ten|X|\d+) (tapped )?(.+?) tokens?(?: named (.+?))?"
+                         r"(?: with (.+))?", s)
         if not m:
             m2 = re.fullmatch(r"a token that's a copy of (.+?)(?:, except it has (.+))?", s)
             if m2:
                 out = f"{make} {tok}[{G('copy', forms={'verb'})}{self.np(m2.group(1))}]"
                 if m2.group(2):
                     out += " " + self.grant_with(m2.group(2))
-                return out
+                return out + each
             raise NoParse(f"token {s!r}")
         n = num(m.group(1))
-        desc = m.group(2).split()
+        desc = m.group(3).split()
         parts, types = [], []
         for w in desc:
-            if re.fullmatch(PT, w):
+            if w.lower() == "legendary":
+                parts.insert(0, G("legendary"))
+            elif re.fullmatch(PT, w):
                 parts.append(w)
             elif self.color(w):
                 parts.append(self.color(w))
@@ -765,11 +796,21 @@ class SentenceMixin:
         else:
             core = f"{tok}[{' '.join(body)}]"
         out = f"{make}{'' if n == '1' else n} {core}"
-        if m.group(3):
-            out += f" «{m.group(3)}»"
-        if m.group(4):
-            out += " " + self.grant_with(m.group(4))
-        return out
+        name = m.group(4) or lead_name
+        if name:
+            out += f" «{name}»"
+        if m.group(2):
+            out += G("tap")
+        if m.group(5):
+            out += " " + self.grant_with(m.group(5))
+        return out + each
+
+    def count_phrase(self, s: str) -> str:
+        """'dilemma you've faced this turn' → ⋔● ◷; otherwise a noun phrase."""
+        m = re.fullmatch(r"dilemma you've faced this turn", s)
+        if m:
+            return f"{self.G('face a dilemma', forms={'verb'})}{self.G('you')} {self.G('turn')}"
+        return self.np(s)
 
     def grant_with(self, s: str) -> str:
         """'flying' / 'haste and "quoted ability"' after a token."""

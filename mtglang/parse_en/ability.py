@@ -245,9 +245,9 @@ class LineTranslator(PhraseMixin, SentenceMixin):
         m = re.fullmatch(r"(.+?) deals combat damage to (a player|an opponent|you)", s)
         if m:
             return f"{self.np(m.group(1))} {G('damage')}{G('combat')} {G('put', forms={'verb'})} {self.np(m.group(2))}"
-        m = re.fullmatch(r"you activate a loyalty ability", s)
+        m = re.fullmatch(r"(you|an opponent|a player) activates? a loyalty ability", s)
         if m:
-            return f"{G('you')} {G('activate', forms={'verb'})}{G('loyalty')}"
+            return f"{self.np(m.group(1))} {G('activate', forms={'verb'})}{G('loyalty')}"
         m = re.fullmatch(r"(you|an opponent|a player) (\w+) or (\w+)", s)
         if m:
             a = self.v.sym(m.group(2), kinds={"verb"}, forms={"verb", "s"})
