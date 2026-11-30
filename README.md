@@ -242,6 +242,11 @@ The parser is rule-based. It writes notation from Oracle's templated phrasing, u
 words (`lex.en`, keyword `oracle`, `names.yaml`) and Scryfall type lines (which subtypes are creature or land
 types), then lets the notation parser build the AST. It never reads the card files.
 
+The gallery has a **Converter** page (`#convert`). Pick any card to see the parser's AST as a collapsible tree,
+plus the MTG-Lang, English and old-spelling Bulgarian outputs, with unparsed lines marked. The data is
+`convert.json`, written by `mtglang render` and fetched when the page first opens. Under `mtglang serve` a box
+appears where you paste your own Oracle text (with a name and type line), converted live through `POST /api/convert`.
+
 `eval-parse` parses every line and compares the AST with the hand-written card file (*gold*: same AST,
 ignoring spelling-only details such as parentheses, filter order and `−`/`-`), and English → AST → English
 with Oracle (*round trip*). It writes `build/eval-parse/` (HTML and JSON). 60 cards (`data/parse-holdout.txt`)
