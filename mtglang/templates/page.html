@@ -452,7 +452,8 @@ else check();
     }
     if (v && typeof v === "object") {
       const entries = Array.isArray(v) ? v.map((x, i) => [String(i), x]) : Object.entries(v).filter(([k]) => k !== "kind");
-      const shown = entries.filter(([, x]) => x !== null && !(Array.isArray(x) && !x.length) && x !== false && x !== 0 && x !== "");
+      const shown = entries.filter(([k, x]) => x !== null && !(Array.isArray(x) && !x.length) && x !== false && x !== ""
+                                             && !(k === "before" && x === 0));      // 0 is a value (+X/+0, loyalty 0)
       if (!Array.isArray(v) && !shown.length) {
         const d = el("div", "leaf"); if (slot) d.append(el("span", "slot", slot + ": ")); d.append(el("span", "k", v.kind)); return d;
       }
@@ -488,6 +489,8 @@ else check();
   }
   function show(rec, ref) {
     $("conv-out").hidden = false;
+    $("conv-msg").textContent = "";
+    const errs = rec.errors || {};
     const title = $("conv-title"); title.replaceChildren(rec.name + " ");
     if (ref) { const a = el("a", "convlink", UI.conv_open_card + " →"); a.href = "#" + ref; title.append(a); }
     let sum = fmt(UI.conv_parsed, rec);
@@ -495,16 +498,18 @@ else check();
     $("conv-summary").textContent = sum;
     const ast = $("conv-ast"); ast.className = "conv-pane ast"; ast.replaceChildren();
     if (rec.ast) ast.append(node(rec.ast, "", true));
+    else ast.append(el("div", "unparsed", UI.conv_error + " " + (errs.ast || errs.parse || "")));
     for (const [k, line] of Object.entries(rec.unparsed || {})) ast.append(el("div", "unparsed", "⟦unparsed " + k + ": " + line + "⟧"));
     for (const name of ["mtgl", "en", "bg"]) {
-      const err = (rec.errors || {})[name];
-      textPane($("conv-" + name), err ? UI.conv_error + " " + err : rec.outputs[name], name === "mtgl");
+      const out = (rec.outputs || {})[name];
+      const err = errs[name] || (out == null ? errs.parse || "" : null);
+      textPane($("conv-" + name), err != null ? UI.conv_error + " " + err : out, name === "mtgl");
     }
   }
   function select(ref) {
     load().then(d => {
       const rec = d.cards[ref];
-      if (!rec) return;
+      if (!rec) { $("conv-out").hidden = true; $("conv-msg").textContent = UI.conv_not_found + ": " + ref; return; }
       $("conv-q").value = rec.name + " (" + rec.set + ")";
       show(rec, ref);
     }).catch(() => {});
@@ -515,10 +520,14 @@ else check();
       $("conv-" + x.dataset.ct).hidden = x !== b;
     });
   }));
-  $("conv-q").addEventListener("change", () => {
+  function pick() {
     const opt = [...$("conv-names").options].find(o => o.value === $("conv-q").value);
-    if (opt) location.hash = "#convert/" + opt.dataset.ref;
-  });
+    if (!opt) return;
+    const h = "#convert/" + opt.dataset.ref;
+    if (location.hash === h) select(opt.dataset.ref);         // same card again (e.g. after a live conversion)
+    else location.hash = h;
+  }
+  ["input", "change"].forEach(t => $("conv-q").addEventListener(t, pick));   // datalist picks fire input
   function route() {
     const h = decodeURIComponent(location.hash.slice(1));
     if (!h.startsWith("convert")) return;
@@ -537,7 +546,7 @@ else check();
       const res = await (await fetch("/api/convert", {method: "POST", headers: {"Content-Type": "application/json"},
                                                       body: JSON.stringify(body)})).json();
       if (!res.ok) { $("conv-msg").textContent = (res.errors || []).join("\n"); return; }
-      $("conv-msg").textContent = "";
+      $("conv-q").value = "";
       show(res.card, null);
     } catch (e) { $("conv-msg").textContent = String(e); }
   });

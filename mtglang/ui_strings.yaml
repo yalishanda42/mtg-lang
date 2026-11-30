@@ -75,4 +75,4 @@
 - {id: conv_run, labels: {en: Convert, bg: Преобразувай}}
 - {id: conv_link, labels: {en: converter, bg: преобразувател}}
 - {id: conv_error, labels: {en: "not available:", bg: "няма изход:"}}
-
+- {id: conv_not_found, labels: {en: "No such card", bg: "Няма такава карта"}}

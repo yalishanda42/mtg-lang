@@ -50,3 +50,15 @@ def test_api_convert_bad_input(server):
 def test_convert_json_served(server):
     with urllib.request.urlopen(server + "/convert.json") as r:
         assert json.loads(r.read()) == {"cards": {}, "symbols": []}
+
+
+def test_api_convert_odd_bodies(server):
+    import http.client
+    host, port = server.split("//")[1].split(":")
+    c = http.client.HTTPConnection(host, int(port))
+    c.putrequest("POST", "/api/convert")
+    c.putheader("Content-Length", "abc")
+    c.endheaders()
+    assert c.getresponse().status == 400
+    code, res = post(server + "/api/convert", b"[" * 100000)
+    assert code == 400 and res["errors"]

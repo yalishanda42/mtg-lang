@@ -61,13 +61,17 @@ def make_handler(root: Path, out: Path, lang: str):
 
         def _body(self):
             """The JSON request body, or None after sending 413/400."""
-            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self._json(400, {"ok": False, "errors": ["bad Content-Length"]})
+                return None
             if not 0 < n <= MAX_BODY:
                 self._json(413, {"ok": False, "errors": ["request too large or empty"]})
                 return None
             try:
                 return json.loads(self.rfile.read(n))
-            except ValueError:
+            except (ValueError, RecursionError):
                 self._json(400, {"ok": False, "errors": ["expected a JSON body"]})
                 return None
 
