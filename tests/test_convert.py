@@ -50,3 +50,40 @@ def test_registry_extensible(capsys):
         assert code == 0 and out.strip() == "custom output"
     finally:
         convert.OUTPUTS.pop("x")
+
+
+# ---------------------------------------------------------------- convert_card (converter page)
+
+def _cc(ref):
+    from mtglang.convert import convert_card
+    from mtglang.glossary import load_glossary
+    from mtglang.scryfall import load_snapshot
+    snap = load_snapshot(ROOT / "data")
+    code, slug = ref.split("/")
+    return convert_card(snap[(code, slug)], load_glossary(ROOT / "glossary"), ROOT, snap)
+
+
+def test_convert_card_unsummon():
+    r = _cc("fra/unsummon")
+    assert r["parsed"] == r["lines"] == 1 and not r["unparsed"] and not r["errors"]
+    assert set(r["outputs"]) == {"mtgl", "en", "bg"}
+    assert "Return target creature to its owner's hand." in r["outputs"]["en"]
+    assert r["ast"]["kind"] == "card"
+
+
+def test_convert_card_unparsed():
+    from mtglang.evalparse import evaluate
+    ref = next(x.ref.split("#")[0] for x in evaluate(ROOT, sets=["fra"]) if x.cause == "unparsed")
+    r = _cc(ref)
+    assert r["unparsed"] and r["parsed"] < r["lines"]
+    for name in ("mtgl", "en", "bg"):
+        assert "⟦unparsed: " in r["outputs"][name], name
+
+
+def test_convert_card_bg_failure(monkeypatch):
+    from mtglang.realize import bg
+    def boom(*a, **k):
+        raise KeyError("adj_f")
+    monkeypatch.setattr(bg, "render_card", boom)
+    r = _cc("fra/unsummon")
+    assert "bg" in r["errors"] and "Return target creature" in r["outputs"]["en"]

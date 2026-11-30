@@ -108,6 +108,27 @@ def out_ast(pc: ParsedCard, g: Glossary, root: Path, opts: dict) -> str:
     return json.dumps({"card": to_json(pc.card), "unparsed": pc.unparsed}, ensure_ascii=False, indent=1)
 
 
+def convert_card(card, g: Glossary, root: Path, snapshot: dict | None = None, vocab=None) -> dict:
+    """Every text output plus the resolved AST for one card — the converter page's record (static and live)."""
+    from mtglang.ast import to_json
+    from mtglang.parse_en import parse_card
+    from mtglang.resolve import resolve_card
+    pc = parse_card(card, g, snapshot, vocab=vocab)
+    n_lines = sum(_n_lines(pc, fi) for fi in range(len(pc.card.faces)))
+    rec = {"name": card.name, "ast": None, "unparsed": pc.unparsed, "lines": n_lines,
+           "parsed": n_lines - len(pc.unparsed), "outputs": {}, "errors": {}}
+    try:
+        rec["ast"] = to_json(resolve_card(pc.card, g)[0])
+    except Exception as e:              # a resolver failure leaves the text outputs
+        rec["errors"]["ast"] = f"{type(e).__name__}: {e}"
+    for name in ("mtgl", "en", "bg"):
+        try:
+            rec["outputs"][name] = OUTPUTS[name](pc, g, Path(root), {})
+        except Exception as e:          # one output failing never hides the others
+            rec["errors"][name] = f"{type(e).__name__}: {e}"
+    return rec
+
+
 def convert(root: Path, query: str, to: str, opts: dict | None = None) -> str:
     from mtglang.glossary import load_glossary
     from mtglang.parse_en import parse_card
