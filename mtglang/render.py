@@ -285,7 +285,7 @@ def render_site(root: Path, out: Path, lang: str = "en") -> Path:
                 except (SemSyntaxError, Exception):     # a card the AST or renderer can't handle shows no English
                     english = None
             view = card_view(card, doc, g, lang, symbols)
-            entry = {"slug": path.stem, "faces": [], "issues": [str(i) for i in by_file.get(path.resolve(), [])],
+            entry = {"slug": path.stem, "name": card.name if card else path.stem, "faces": [], "issues": [str(i) for i in by_file.get(path.resolve(), [])],
                      "view": view, "view_bg": None}
             if view is not None and resolved is not None and f"{code}/{path.stem}" in sample:
                 try:
@@ -339,4 +339,46 @@ def render_site(root: Path, out: Path, lang: str = "en") -> Path:
     for stale in STALE_PAGES + tuple(f"{code}.html" for code in SETS):
         (out / stale).unlink(missing_ok=True)
     write_report(results, out)
+    write_convert_json(root, out, g, snap, lang)
     return page
+
+
+def write_convert_json(root: Path, out: Path, g, snap: dict, lang: str) -> Path:
+    """``convert.json`` for the converter page: per card, the English parser's AST and every output."""
+    import json
+
+    from mtglang.convert import convert_card
+    from mtglang.evalparse import evaluate as evaluate_parse
+    from mtglang.parse_en import EnVocab
+    v = EnVocab(g, snap)
+    gold: dict[str, int] = defaultdict(int)
+    try:
+        for r in evaluate_parse(root):
+            if r.field == "ability" and r.gold:
+                gold[r.ref.split("#")[0]] += 1
+    except Exception:                      # the eval failing only loses the gold counts
+        gold = defaultdict(int)
+    cards = {}
+    for (code, slug), card in sorted(snap.items()):
+        if not (root / "cards" / code / f"{slug}.mtgl").exists():
+            continue
+        try:
+            rec = convert_card(card, g, root, snap, vocab=v)
+        except Exception as e:             # one card the parser can't handle never breaks the gallery
+            rec = {"name": card.name, "ast": None, "unparsed": {}, "lines": 0, "parsed": 0, "outputs": {},
+                   "errors": {"parse": f"{type(e).__name__}: {e}"}}
+        rec.update({"set": code, "slug": slug, "n_gold": gold.get(f"{code}/{slug}", 0)})
+        cards[f"{code}/{slug}"] = rec
+    symbols = [{"glyph": s.glyph, "label": g.label(s, lang), "word": _en_word(s)} for s in g.symbols]
+    path = Path(out) / "convert.json"
+    path.write_text(json.dumps({"cards": cards, "symbols": symbols}, ensure_ascii=False, separators=(",", ":")),
+                    encoding="utf-8")
+    return path
+
+
+def _en_word(s) -> str:
+    en = s.lex.get("en") or {}
+    for k in ("verb", "noun", "word", "adj"):
+        if en.get(k):
+            return en[k]
+    return s.oracle or ""

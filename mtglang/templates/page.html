@@ -23,6 +23,24 @@
   .legend input.dirty { background: #fff3c4; }
   .legend input.err { background: #fde2e2; border-color: #d33; }
   .legend .role { font-size: .75rem; color: #888; }
+  /* converter */
+  .conv-pick input { font: inherit; width: min(32rem, 100%); padding: .35rem .5rem; }
+  .conv-livebox { display: grid; gap: .4rem; max-width: 40rem; margin: .5rem 0; }
+  .conv-livebox textarea { font: inherit; width: 100%; box-sizing: border-box; }
+  .conv-text { white-space: pre-wrap; background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: .75rem; font: inherit; }
+  .conv-text .unparsed, .ast .unparsed { color: #b00020; }
+  .conv-text .sym { cursor: help; }
+  .ast { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9rem; background: #fff; border: 1px solid #ddd;
+         border-radius: 6px; padding: .5rem .75rem; }
+  .ast details { margin-left: 1.1rem; }
+  .ast summary { cursor: pointer; }
+  .ast .k { color: #0b5394; font-weight: 600; }
+  .ast .slot { color: #777; }
+  .ast .g { font-size: 1.1rem; }
+  .ast .w { color: #555; font-style: italic; }
+  .ast .res { color: #aaa; }
+  .ast .leaf { margin-left: 1.1rem; }
+  .convlink { float: right; font-size: .85rem; }
   .card { scroll-margin-top: 3rem; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
   .card h2 { font-size: 1.15rem; margin: 0 0 .25rem; }
   .hdr { font-size: 1.1rem; margin: .15rem 0; }
@@ -128,7 +146,7 @@
       {{ bars(v.faces[0], 0) }}
       {% if v.kind == 'prepare' %}{{ bars(v.faces[1], 1) }}{% endif %}
     </div><figcaption>{{ caption }}</figcaption></figure>{% endmacro %}
-<nav><a href="#index">{{ ui.index }}</a><a href="#legend">{{ ui.legend }}</a>{% for s in sets %}<a href="#{{ s.code }}">{{ s.code }}</a>{% endfor %}</nav>
+<nav><a href="#index">{{ ui.index }}</a><a href="#legend">{{ ui.legend }}</a><a href="#convert">{{ ui.converter }}</a>{% for s in sets %}<a href="#{{ s.code }}">{{ s.code }}</a>{% endfor %}</nav>
 
 <section class="page" id="index">
 <h1>MTG-Lang</h1>
@@ -200,11 +218,37 @@
 </div>
 </section>
 
+<section class="page" id="convert" hidden>
+<h1>{{ ui.converter }}</h1>
+<p class="intro">{{ ui.conv_intro }}</p>
+<div class="conv-pick"><input id="conv-q" list="conv-names" placeholder="{{ ui.conv_search }}" autocomplete="off">
+<datalist id="conv-names">{% for s in sets %}{% for c in s.cards %}<option value="{{ c.name }} ({{ s.code }})" data-ref="{{ s.code }}/{{ c.slug }}">{% endfor %}{% endfor %}</datalist></div>
+<details id="conv-live" hidden><summary>{{ ui.conv_live }}</summary>
+  <div class="conv-livebox">
+    <label>{{ ui.conv_name }} <input id="conv-name" value="Card"></label>
+    <label>{{ ui.conv_type }} <input id="conv-type" value="Sorcery"></label>
+    <textarea id="conv-text" rows="4" placeholder="{{ ui.conv_text }}"></textarea>
+    <button id="conv-run">{{ ui.conv_run }}</button>
+  </div>
+</details>
+<div id="conv-msg" class="tabnote"></div>
+<div id="conv-out" hidden>
+  <h2 id="conv-title"></h2>
+  <p class="tabnote" id="conv-summary"></p>
+  <div class="tabs" role="tablist" id="conv-tabs"><button role="tab" data-ct="ast" aria-selected="true">AST</button><button role="tab" data-ct="mtgl" aria-selected="false">MTG-Lang</button><button role="tab" data-ct="en" aria-selected="false">English</button><button role="tab" data-ct="bg" aria-selected="false">{{ ui.old_bulgarian }}</button></div>
+  <div class="conv-pane" id="conv-ast"></div>
+  <pre class="conv-pane conv-text" id="conv-mtgl" hidden></pre>
+  <pre class="conv-pane conv-text" id="conv-en" hidden></pre>
+  <pre class="conv-pane conv-text" id="conv-bg" hidden></pre>
+</div>
+</section>
+
 {% for s in sets %}
 <section class="page" id="{{ s.code }}" hidden>
 <h1>{{ s.code }} — {{ s.cards|length }} {{ ui.cards }}</h1>
 {% for c in s.cards %}
 <div class="card" id="{{ s.code }}/{{ c.slug }}">
+  <a class="convlink" href="#convert/{{ s.code }}/{{ c.slug }}">{{ ui.conv_link }} →</a>
   {% if c.view %}{% set v = c.view %}
   <div class="pair">
     {{ original(v) }}
@@ -377,6 +421,127 @@ saveBtn.addEventListener("click", async () => {
 if (location.protocol.startsWith("http"))
   fetch("/api/ping").then(r => r.ok && r.json()).then(j => { server = !!(j && j.ok); check(); }).catch(() => check());
 else check();
+
+// ---- converter: precomputed conversions from convert.json; live text under `mtglang serve` ----
+(() => {
+  const $ = id => document.getElementById(id);
+  const fmt = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k]);
+  const RES = new Set(["quantity", "number", "antecedent", "implicit_subject"]);
+  let data = null, loading = null, symbols = {};
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  function load() {
+    if (data) return Promise.resolve(data);
+    if (!loading) {
+      $("conv-msg").textContent = UI.conv_loading;
+      loading = fetch("convert.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(j => {
+        data = j; j.symbols.forEach(s => symbols[s.glyph] = s); $("conv-msg").textContent = ""; return j;
+      }).catch(e => { $("conv-msg").textContent = UI.conv_load_failed; loading = null; throw e; });
+    }
+    return loading;
+  }
+  // AST tree: <details> per node; symbols show glyph + English word; resolution fields dimmed
+  function leafText(v) { return v === null ? "∅" : (typeof v === "object" ? JSON.stringify(v) : String(v)); }
+  function node(v, slot, open) {
+    if (v && typeof v === "object" && !Array.isArray(v) && v.kind === "sym") {
+      const d = el("div", "leaf");
+      if (slot) d.append(el("span", "slot", slot + ": "));
+      const s = symbols[v.sym] || {};
+      d.append(el("span", "g", v.sym), " ", el("span", "w", s.word || s.label || ""));
+      d.title = s.label || "";
+      return d;
+    }
+    if (v && typeof v === "object") {
+      const entries = Array.isArray(v) ? v.map((x, i) => [String(i), x]) : Object.entries(v).filter(([k]) => k !== "kind");
+      const shown = entries.filter(([, x]) => x !== null && !(Array.isArray(x) && !x.length) && x !== false && x !== 0 && x !== "");
+      if (!Array.isArray(v) && !shown.length) {
+        const d = el("div", "leaf"); if (slot) d.append(el("span", "slot", slot + ": ")); d.append(el("span", "k", v.kind)); return d;
+      }
+      const det = el("details"); det.open = open;
+      const sum = el("summary");
+      if (slot) sum.append(el("span", "slot", slot + ": "));
+      sum.append(el("span", "k", Array.isArray(v) ? "[" + v.length + "]" : v.kind));
+      det.append(sum);
+      shown.forEach(([k, x]) => {
+        if (x && typeof x === "object") det.append(node(x, k, open && det.childNodes.length < 6));
+        else {
+          const d = el("div", "leaf" + (RES.has(k) ? " res" : ""));
+          d.append(el("span", "slot", k + ": "), document.createTextNode(leafText(x)));
+          det.append(d);
+        }
+      });
+      return det;
+    }
+    const d = el("div", "leaf"); if (slot) d.append(el("span", "slot", slot + ": ")); d.append(leafText(v)); return d;
+  }
+  function textPane(pre, text, paint) {
+    pre.replaceChildren();
+    for (const line of (text || "").split("\n")) {
+      const row = el("div");
+      if (line.startsWith("⟦unparsed")) row.append(el("span", "unparsed", line));
+      else if (paint) for (const ch of Array.from(line)) {
+        const s = symbols[ch];
+        if (s) { const sp = el("span", "sym", ch); sp.title = s.label; row.append(sp); } else row.append(ch);
+      }
+      else row.textContent = line;
+      pre.append(row);
+    }
+  }
+  function show(rec, ref) {
+    $("conv-out").hidden = false;
+    const title = $("conv-title"); title.replaceChildren(rec.name + " ");
+    if (ref) { const a = el("a", "convlink", UI.conv_open_card + " →"); a.href = "#" + ref; title.append(a); }
+    let sum = fmt(UI.conv_parsed, rec);
+    if (ref) sum += " · " + fmt(UI.conv_gold, {n: rec.n_gold, lines: rec.lines});
+    $("conv-summary").textContent = sum;
+    const ast = $("conv-ast"); ast.className = "conv-pane ast"; ast.replaceChildren();
+    if (rec.ast) ast.append(node(rec.ast, "", true));
+    for (const [k, line] of Object.entries(rec.unparsed || {})) ast.append(el("div", "unparsed", "⟦unparsed " + k + ": " + line + "⟧"));
+    for (const name of ["mtgl", "en", "bg"]) {
+      const err = (rec.errors || {})[name];
+      textPane($("conv-" + name), err ? UI.conv_error + " " + err : rec.outputs[name], name === "mtgl");
+    }
+  }
+  function select(ref) {
+    load().then(d => {
+      const rec = d.cards[ref];
+      if (!rec) return;
+      $("conv-q").value = rec.name + " (" + rec.set + ")";
+      show(rec, ref);
+    }).catch(() => {});
+  }
+  document.querySelectorAll("#conv-tabs [data-ct]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("#conv-tabs [data-ct]").forEach(x => {
+      x.setAttribute("aria-selected", x === b);
+      $("conv-" + x.dataset.ct).hidden = x !== b;
+    });
+  }));
+  $("conv-q").addEventListener("change", () => {
+    const opt = [...$("conv-names").options].find(o => o.value === $("conv-q").value);
+    if (opt) location.hash = "#convert/" + opt.dataset.ref;
+  });
+  function route() {
+    const h = decodeURIComponent(location.hash.slice(1));
+    if (!h.startsWith("convert")) return;
+    const ref = h.split("/").slice(1).join("/");
+    if (ref) select(ref); else load().catch(() => {});
+  }
+  window.addEventListener("hashchange", route);
+  route();
+  // live conversion: only when `mtglang serve` answers
+  if (location.protocol.startsWith("http"))
+    fetch("/api/ping").then(r => r.ok && r.json()).then(j => { if (j && j.ok) $("conv-live").hidden = false; }).catch(() => {});
+  $("conv-run").addEventListener("click", async () => {
+    const body = {text: $("conv-text").value, name: $("conv-name").value, type_line: $("conv-type").value};
+    try {
+      await load().catch(() => {});
+      const res = await (await fetch("/api/convert", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                      body: JSON.stringify(body)})).json();
+      if (!res.ok) { $("conv-msg").textContent = (res.errors || []).join("\n"); return; }
+      $("conv-msg").textContent = "";
+      show(res.card, null);
+    } catch (e) { $("conv-msg").textContent = String(e); }
+  });
+})();
 </script>
 </body>
 </html>

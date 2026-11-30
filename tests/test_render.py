@@ -221,3 +221,37 @@ def test_index_is_a_showcase_of_the_sample(tmp_path):
     for h in ("Original", "MTG-Lang", "Bulgarian (old spelling)"):
         assert h in index
     assert "/ 1242" in index                       # English renderer match rate in the footer
+
+
+def test_render_writes_convert_json(tmp_path):
+    import json
+    render_site(FX, tmp_path)
+    data = json.loads((tmp_path / "convert.json").read_text(encoding="utf-8"))
+    r = data["cards"]["trk/dal-rel-augment-orphan"]
+    assert r["set"] == "trk" and r["slug"] == "dal-rel-augment-orphan"
+    assert "type line" in r["errors"]["parse"]          # the tiny fixture glossary can't read it: noted, no crash
+    assert data["symbols"] and all("glyph" in s and "label" in s for s in data["symbols"])
+
+
+def test_convert_json_real_corpus(tmp_path):
+    import json
+    from pathlib import Path
+    from mtglang.glossary import load_glossary
+    from mtglang.render import write_convert_json
+    from mtglang.scryfall import load_snapshot
+    root = Path(__file__).parent.parent
+    write_convert_json(root, tmp_path, load_glossary(root / "glossary"), load_snapshot(root / "data"), "en")
+    cards = json.loads((tmp_path / "convert.json").read_text(encoding="utf-8"))["cards"]
+    assert len(cards) == 596
+    r = cards["trk/dal-rel-augment-orphan"]
+    assert "Sacrifice a land: Draw a card." in r["outputs"]["en"] and r["ast"]["kind"] == "card"
+    assert 0 <= r["n_gold"] <= r["lines"] and r["n_gold"] > 0
+
+
+def test_page_has_converter(tmp_path):
+    render_site(FX, tmp_path)
+    s = _page(tmp_path)
+    assert '<section class="page" id="convert" hidden>' in s
+    assert '<a href="#convert">' in s
+    assert 'href="#convert/trk/dal-rel-augment-orphan"' in s
+    assert '"kind": "card"' not in s and '"kind":"card"' not in s          # the data is fetched, not inlined

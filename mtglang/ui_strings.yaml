@@ -60,3 +60,19 @@
 - {id: "class:time", labels: {en: time, bg: време}}
 - {id: "class:keyword", labels: {en: keyword, bg: ключова дума}}
 - {id: "class:ability_word", labels: {en: ability word, bg: дума на способност}}
+- {id: converter, labels: {en: Converter, bg: Преобразувател}}
+- {id: conv_intro, labels: {en: "Pick a card: its English Oracle text is parsed into the semantic AST, and every output is rendered from that AST.", bg: "Изберете карта: английският ѝ текст в Oracle се разбира в смислово дърво (AST) и всеки изход се извежда от него."}}
+- {id: conv_search, labels: {en: "Card name…", bg: "Име на карта…"}}
+- {id: conv_parsed, labels: {en: "{parsed} of {lines} line(s) parsed", bg: "разбрани {parsed} от {lines} реда"}}
+- {id: conv_gold, labels: {en: "{n} of {lines} line(s) identical to the hand-written card", bg: "{n} от {lines} реда съвпадат с ръчния превод"}}
+- {id: conv_open_card, labels: {en: "open in its set", bg: "към картата"}}
+- {id: conv_loading, labels: {en: "Loading conversions…", bg: "Зареждат се преобразуванията…"}}
+- {id: conv_load_failed, labels: {en: "Could not load convert.json (open the page over http, e.g. `mtglang serve`).", bg: "convert.json не се зареди (отворете страницата през http, напр. `mtglang serve`)."}}
+- {id: conv_live, labels: {en: "Your own text (live, `mtglang serve`)", bg: "Ваш текст (наживо, `mtglang serve`)"}}
+- {id: conv_text, labels: {en: "Oracle text, one ability per line", bg: "Текст като в Oracle, по една способност на ред"}}
+- {id: conv_name, labels: {en: Name, bg: Име}}
+- {id: conv_type, labels: {en: Type line, bg: Вид}}
+- {id: conv_run, labels: {en: Convert, bg: Преобразувай}}
+- {id: conv_link, labels: {en: converter, bg: преобразувател}}
+- {id: conv_error, labels: {en: "not available:", bg: "няма изход:"}}
+
